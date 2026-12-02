@@ -1,0 +1,10 @@
+{
+  "name": "cerqueira-leite-produtividade",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Relatório de Produtividade – Cerqueira Leite (deploy Netlify: site estático + Netlify Functions + Netlify Blobs)",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12"
+  }
+}
