@@ -138,6 +138,7 @@
   const round2 = x => Math.round(x * 100) / 100;
 
   // ---------- Consolidação principal ----------
+  const OFFICE = 'Receita Escritório';
   function compute(state, f) {
     useCalendar(state);
     f = Object.assign({ from: null, to: null, lawyer: '', client: '', caseCode: '', area: '' }, f || {});
@@ -203,6 +204,8 @@
         if (!months.has(r.competence)) continue;
         const amt = +r.amount || 0;
         caseRevenue.set(String(c.code), (caseRevenue.get(String(c.code)) || 0) + amt);
+        // Receita Escritório: valor que não vai para nenhum advogado (escolhido na consolidação)
+        if (r.office) { unallocated.push({ caseCode: c.code, title: c.title, clientName: c.clientName, amount: amt, competence: r.competence, explicit: true }); continue; }
         // rateio manual do pagamento (definido na consolidação) > rateio manual do caso > proporcional às horas
         const split = r.split && Object.keys(r.split).length ? r.split : c.split && Object.keys(c.split).length ? c.split : null;
         if (split) {
@@ -211,7 +214,7 @@
           continue;
         }
         const k = c.code + '|' + r.competence, tot = caseMonthHours.get(k) || 0;
-        if (!tot) { unallocated.push({ caseCode: c.code, title: c.title, clientName: c.clientName, amount: amt, competence: r.competence }); continue; }
+        if (!tot) { unallocated.push({ caseCode: c.code, title: c.title, clientName: c.clientName, amount: amt, competence: r.competence, explicit: false }); continue; }
         for (const [kl, h] of caseMonthLawyer) if (kl.startsWith(k + '|')) alloc.push({ caseCode: c.code, lawyer: kl.slice(k.length + 1), amount: amt * h / tot, month: r.competence });
       }
     }
@@ -325,14 +328,19 @@
 
     // ---------- Totais ----------
     const sum = (arr, k) => arr.reduce((s, x) => s + (x[k] || 0), 0);
-    const revenueTotal = lawyerFilterOn ? sum(fa, 'amount') : sum(caseRows, 'revenue');
-    const cost = sum(lawyerRows, 'cost'), potential = sum(lawyerRows, 'potential'), total = sum(lawyerRows, 'totalHours');
-    const unalloc = lawyerFilterOn ? [] : unallocated.filter(u => {
+    // Receita Escritório: entra no faturamento do mês, do caso e do cliente, mas em nenhum advogado
+    const unalloc = f.lawyer ? [] : unallocated.filter(u => {
       const c0 = casesByCode.get(String(u.caseCode)) || {};
-      return (!f.caseCode || String(u.caseCode) === String(f.caseCode)) && (!f.client || String(c0.clientCode) === String(f.client) || c0.clientName === f.client);
+      return (!f.caseCode || String(u.caseCode) === String(f.caseCode)) && (!f.client || String(c0.clientCode) === String(f.client) || c0.clientName === f.client) &&
+        (!f.area || caseAreas(c0).includes(f.area));
     });
+    const officeRevenue = sum(unalloc, 'amount');
+    const revenueTotal = lawyerFilterOn ? sum(fa, 'amount') + officeRevenue : sum(caseRows, 'revenue');
+    const cost = sum(lawyerRows, 'cost'), potential = sum(lawyerRows, 'potential'), total = sum(lawyerRows, 'totalHours');
+    if (officeRevenue > 0) areaRows.push({ area: OFFICE, revenue: officeRevenue, cost: 0, potential: 0, clientHours: 0, admHours: 0, totalHours: 0, receivedHours: 0, lawyers: 0,
+      margin: officeRevenue, costPct: 0, marginPct: 1, utilization: null, office: true });
     const kpis = {
-      revenue: revenueTotal, allocatedRevenue: sum(fa, 'amount'), unallocatedRevenue: sum(unalloc, 'amount'),
+      revenue: revenueTotal, allocatedRevenue: sum(fa, 'amount'), unallocatedRevenue: officeRevenue, officeRevenue,
       cost, margin: revenueTotal - cost, marginPct: ratio(revenueTotal - cost, revenueTotal), costPct: ratio(cost, revenueTotal),
       potential, totalHours: total, clientHours: sum(lawyerRows, 'clientHours'), admHours: sum(lawyerRows, 'admHours'),
       receivedHours: sum(lawyerRows, 'receivedHours'), utilization: ratio(total, potential),
@@ -567,7 +575,8 @@
       const sp = d.split && Object.keys(d.split).length ? Object.assign({}, d.split) : null;
       if (d.clientName) { c.clientName = d.clientName; c.clientCode = d.clientCode != null ? d.clientCode : c.clientCode; }
       const keep = (c.receipts || []).filter(r => !months.has(r.competence));
-      const add = (d.receipts || []).filter(r => +r.amount > 0).map((r, i) => ({ id: r.id || (st.id + '-' + d.code + '-' + i), competence: st.competence, paidOn: r.paidOn || null, amount: +r.amount, note: r.note || '', split: sp }));
+      const office = !!d.office && !sp && !stagingLines(state, st, d).some(l => !l.removed && l.hours > 0);
+      const add = (d.receipts || []).filter(r => +r.amount > 0).map((r, i) => Object.assign({ id: r.id || (st.id + '-' + d.code + '-' + i), competence: st.competence, paidOn: r.paidOn || null, amount: +r.amount, note: r.note || '', split: sp }, office ? { office: true } : {}));
       c.receipts = keep.concat(add);
     }
     state.importHistory = state.importHistory || [];
@@ -618,7 +627,7 @@
       d.lawyerAreas = Object.assign({}, c.lawyerAreas || {}); d.title = c.title || d.title; d.isNew = false; d.areaSuggested = false;
       if (d.include !== false) {
         const rs = (c.receipts || []).filter(r => r.competence === st.competence), sp = rs.find(r => r.split && Object.keys(r.split).length);
-        d.receipts = rs.map(r => Object.assign({}, r)); d.split = sp ? Object.assign({}, sp.split) : null;
+        d.receipts = rs.map(r => Object.assign({}, r)); d.split = sp ? Object.assign({}, sp.split) : null; d.office = rs.some(r => r.office);
       }
     }
     const ex = new Set(others.map(e => e.id)), lw = new Set(state.lawyers.map(l => l.name));
@@ -752,6 +761,6 @@
     return { daily: lawyerDaily(l, m), autoDays: auto.days, autoHours: auto.potential, days: ov != null ? ov : auto.days, hours: cur.potential, override: ov };
   }
 
-  const api = { applyCostItems, normalizeHoursRule, ensureCalendar, useCalendar, calendarMonth, lawyerMonth, lawyerPotential, nationalHolidays, caseAreas, removeStagingCases, stagingLines, importBatches, batchEntries, deletePreview, deleteData, stageImport, applyStaging, reopenConsolidation, revertConsolidation, compute, entriesFromGrid, mergeEntries, businessDays, holidays, monthsIn, lawyerCost, lawyerDays, parseDate, parseHours };
+  const api = { OFFICE, applyCostItems, normalizeHoursRule, ensureCalendar, useCalendar, calendarMonth, lawyerMonth, lawyerPotential, nationalHolidays, caseAreas, removeStagingCases, stagingLines, importBatches, batchEntries, deletePreview, deleteData, stageImport, applyStaging, reopenConsolidation, revertConsolidation, compute, entriesFromGrid, mergeEntries, businessDays, holidays, monthsIn, lawyerCost, lawyerDays, parseDate, parseHours };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -30,8 +30,8 @@
   };
   const money = v => `<span class="${v < 0 ? 'neg' : ''}">${brl(v)}</span>`;
   const AREA_FALLBACK = ['#b08d57', '#d6588a', '#14a3a3', '#8a6d3b', '#6b7fd7'];
-  const areaColor = a => { const v = getComputedStyle(document.documentElement).getPropertyValue('--a-' + a).trim(); if (v) return v; let h = 0; for (const c of a || '') h = (h * 31 + c.charCodeAt(0)) >>> 0; return AREA_FALLBACK[h % AREA_FALLBACK.length]; };
-  const areaTag = a => (!a || a === 'A definir') ? '<span class="tag miss">A definir</span>' : `<span class="tag"><span class="dot" style="background:${areaColor(a)}"></span>${esc(a)}</span>`;
+  const areaColor = a => { if (a === 'Receita Escritório') return getComputedStyle(document.documentElement).getPropertyValue('--c-office').trim() || '#8a6d3b'; const v = getComputedStyle(document.documentElement).getPropertyValue('--a-' + a).trim(); if (v) return v; let h = 0; for (const c of a || '') h = (h * 31 + c.charCodeAt(0)) >>> 0; return AREA_FALLBACK[h % AREA_FALLBACK.length]; };
+  const areaTag = a => a === 'Receita Escritório' ? `<span class="tag office"><span class="dot" style="background:var(--c-office)"></span>Receita Escritório</span>` : (!a || a === 'A definir') ? '<span class="tag miss">A definir</span>' : `<span class="tag"><span class="dot" style="background:${areaColor(a)}"></span>${esc(a)}</span>`;
   const areasTag = list => (list && list.length ? list.map(a => areaTag(a)).join(' ') : areaTag('A definir'));
   // seletor de várias áreas (tags + adicionar)
   function areaPicker(key, list, opts) {
@@ -320,10 +320,11 @@
     const k = R.kpis;
     const CL = clientRowsUI(R).filter(x => x.health !== 'none');
     const alertCli = CL.filter(x => x.health === 'crit' || x.health === 'norev').sort((a, b) => (a.health === 'crit' ? a.margin : 0) - (b.health === 'crit' ? b.margin : 0) || b.hours - a.hours).slice(0, 5);
-    const un = R.unallocated.length ? `<div class="note warn" id="unallocNote">${R.unallocated.length} recebimento(s) somando <b>${brl(k.unallocatedRevenue)}</b> não têm horas lançadas no mês de competência e não foram rateados entre advogados. <a href="#cases" id="goUnalloc" style="color:inherit;font-weight:600">Revisar casos →</a></div>` : '';
+    const unN = R.unallocated.filter(u => !u.explicit);
+    const un = R.unallocated.length ? `<div class="note ${unN.length ? 'warn' : ''}" id="unallocNote"><b>Receita Escritório:</b> ${brl(k.officeRevenue)} em ${R.unallocated.length} recebimento(s) que não vão para nenhum advogado — entram no faturamento, na margem do mês e na saúde dos casos e clientes.${unN.length ? ` ${unN.length} deles ficaram assim por não ter horas lançadas no mês (${brl(unN.reduce((a, u) => a + u.amount, 0))}).` : ''} <a href="#finance" id="goUnalloc" style="color:inherit;font-weight:600">Ver detalhes →</a></div>` : '';
     $('#view').innerHTML = `
       <div class="kpis">
-        ${kpi('Faturamento recebido', brl(k.revenue), `${brl(k.allocatedRevenue)} rateado entre advogados`)}
+        ${kpi('Faturamento recebido', brl(k.revenue), `${brl(k.allocatedRevenue)} rateado entre advogados${k.officeRevenue ? ' · ' + brl(k.officeRevenue) + ' receita escritório' : ''}`)}
         ${kpi('Custo fixo dos advogados', brl(k.cost), `Custo/hora médio ${brl(k.costPerHour)}`)}
         ${kpi('Margem', `<span class="${k.margin < 0 ? 'neg' : ''}">${brl(k.margin)}</span>`, `Margem ${pct(k.marginPct)} · custo ${pct(k.costPct)} da receita`)}
         ${kpi('Horas lançadas', hrs(k.totalHours), `de ${hrs(k.potential)} potenciais`, k.utilization)}
@@ -352,13 +353,13 @@
     $$('#cTopClients tr[data-cli], #cCliHealth tr[data-cli]').forEach(tr => tr.onclick = () => openClient(tr.dataset.cli));
     { const order = ['ok', 'warn', 'crit', 'norev', 'int'], col = { ok: 'var(--c-rev)', warn: 'var(--c-adm)', crit: 'var(--c-cost)', norev: '#b86b9b', int: 'var(--a-Administrativo)' };
       Charts.donut($('#chCliHealth'), order.map(h => ({ label: HEALTH[h][0], value: CL.filter(x => x.health === h).length, color: col[h] })).filter(i => i.value), { fmt: v => nf(0).format(v) + ' cliente(s)', center: CL.filter(x => x.health !== 'none').length, centerSub: 'clientes', size: 150 }); }
-    if ($('#goUnalloc')) $('#goUnalloc').onclick = e => { e.preventDefault(); ui.caseChip = 'nohours'; go('cases'); };
+    if ($('#goUnalloc')) $('#goUnalloc').onclick = e => { e.preventDefault(); go('finance'); setTimeout(() => { const t = $('#tUn'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120); };
     $('#seeCases').onclick = () => go('cases');
     $$('#cTopCases tr[data-code]').forEach(tr => tr.onclick = () => openCase(tr.dataset.code));
     const L = R.lawyers;
     Charts.hbars($('#chHours'), L, { label: 'name', potentialKey: 'potential', series: [{ key: 'clientHours', color: 'var(--c-client)' }, { key: 'admHours', color: 'var(--c-adm)' }], fmt: v => nf(0).format(v) + 'h', endLabel: r => pct(r.utilization), tip: tipLawyer, onClick: r => openLawyer(r.name) });
     Charts.donut($('#chMix'), [{ label: 'Horas clientes', value: R.kpis.clientHours, color: 'var(--c-client)' }, { label: 'Horas ADM (internas)', value: R.kpis.admHours, color: 'var(--c-adm)' }], { fmt: hrs, center: hnum(R.kpis.totalHours), centerSub: 'horas', size: 150 });
-    Charts.donut($('#chAreaH'), R.areas.map(a => ({ label: a.area, value: a.totalHours, color: areaColor(a.area) })), { fmt: hrs, center: R.areas.length, centerSub: 'áreas', size: 150 });
+    Charts.donut($('#chAreaH'), R.areas.filter(a => !a.office).map(a => ({ label: a.area, value: a.totalHours, color: areaColor(a.area) })), { fmt: hrs, center: R.areas.filter(a => !a.office).length, centerSub: 'áreas', size: 150 });
     Charts.grouped($('#chArea'), R.areas, { label: 'area', series: [{ key: 'revenue', color: 'var(--c-rev)' }, { key: 'cost', color: 'var(--c-cost)' }], fmt: brlK, tip: a => `<b>${esc(a.area)}</b>Receita: ${brl(a.revenue)}<br>Custo: ${brl(a.cost)}<br>Margem: ${brl(a.margin)} (${pct(a.marginPct)})` });
     Charts.diverging($('#chMargin'), [...L].sort((a, b) => b.margin - a.margin), { label: 'name', value: 'margin', fmt: brlK, tip: r => `<b>${esc(r.name)}</b>Receita: ${brl(r.revenue)}<br>Custo: ${brl(r.cost)}<br>Margem: ${brl(r.margin)} (${pct(r.marginPct)})`, onClick: r => openLawyer(r.name) });
     Charts.columns($('#chDaily'), R.daily, { x: 'date', series: [{ key: 'client', color: 'var(--c-client)' }, { key: 'adm', color: 'var(--c-adm)' }], fmt: v => nf(0).format(v) + 'h', xfmt: d => d.slice(8, 10) + '/' + d.slice(5, 7), tip: d => `<b>${dmy(d.date)}</b>Clientes: ${hrs(d.client)}<br>ADM: ${hrs(d.adm)}` });
@@ -397,7 +398,7 @@
         <tfoot><tr><td class="l">Total geral</td><td></td><td></td><td>${hnum(k.potential)}</td><td>${hnum(k.clientHours)}</td><td>${hnum(k.admHours)}</td><td>${hnum(k.totalHours)}</td><td>${pill(k.utilization, 'util')}</td><td>${hnum(k.receivedHours)}</td><td>${pill(k.receivedUtilization, 'util')}</td><td>${pill(k.admShare, 'adm')}</td></tr></tfoot></table></div>`)}
       <div class="grid g2">
         ${card('cHours2', 'Horas por advogado', '', `${legend([['var(--c-client)', 'Clientes'], ['var(--c-adm)', 'ADM'], ['var(--c-pot)', 'Potencial']])}<div class="chart" id="chHours" style="margin-top:10px"></div>`)}
-        ${card('cAreaHours', 'Por área', '', `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Área</th><th>Advogados</th><th>Potencial</th><th>Lançadas</th><th>Aproveit.</th><th>% ADM</th></tr></thead><tbody>${R.areas.map(a => `<tr><td class="l">${areaTag(a.area)}</td><td>${a.lawyers}</td><td>${hnum(a.potential)}</td><td>${hnum(a.totalHours)}</td><td>${pill(a.utilization, 'util')}</td><td>${pill(a.totalHours ? a.admHours / a.totalHours : null, 'adm')}</td></tr>`).join('')}</tbody></table></div><div style="height:14px"></div><div class="chart" id="chDaily"></div>`)}
+        ${card('cAreaHours', 'Por área', '', `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Área</th><th>Advogados</th><th>Potencial</th><th>Lançadas</th><th>Aproveit.</th><th>% ADM</th></tr></thead><tbody>${R.areas.filter(a => !a.office).map(a => `<tr><td class="l">${areaTag(a.area)}</td><td>${a.lawyers}</td><td>${hnum(a.potential)}</td><td>${hnum(a.totalHours)}</td><td>${pill(a.utilization, 'util')}</td><td>${pill(a.totalHours ? a.admHours / a.totalHours : null, 'adm')}</td></tr>`).join('')}</tbody></table></div><div style="height:14px"></div><div class="chart" id="chDaily"></div>`)}
       </div>
       <div class="note">Potencial = horas/dia × dias úteis do <b>Calendário de horas</b> (regra macro do mês: feriados, dias úteis e horas/dia), respeitando entrada/saída. Férias e particularidades: ajuste as horas do mês na ficha do advogado. Horas recebidas = horas em casos que tiveram recebimento na competência. Lançamentos com “feriado” no complemento são desconsiderados.</div>`;
     $$('#tHours tr[data-l]').forEach(tr => tr.onclick = () => openLawyer(tr.dataset.l));
@@ -412,20 +413,21 @@
     const topClients = R.clients.filter(c => c.revenue > 0 || c.cost > 0).slice(0, 10);
     $('#view').innerHTML = `
       <div class="kpis">
-        ${kpi('Faturamento', brl(k.revenue), `${brl(k.allocatedRevenue)} rateado · ${brl(k.unallocatedRevenue)} sem horas`)}
+        ${kpi('Faturamento', brl(k.revenue), `${brl(k.allocatedRevenue)} rateado entre advogados · ${brl(k.officeRevenue)} receita escritório`)}
         ${kpi('Custo fixo', brl(k.cost), 'valores fixos mensais dos advogados')}
         ${kpi('Margem', `<span class="${k.margin < 0 ? 'neg' : ''}">${brl(k.margin)}</span>`, `margem ${pct(k.marginPct)}`)}
         ${kpi('Custo sobre receita', pct(k.costPct), `${k.negativeCases} caso(s) com margem negativa`)}
       </div>
-      ${card('tFin', 'Produtividade financeira por advogado', 'receita = recebimento do caso rateado pelas horas de cada advogado', `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Profissional</th><th>Receita</th><th>Custo</th><th>Margem</th><th>Custo %</th><th>Margem %</th><th>Receita/h</th><th>Custo/h</th></tr></thead><tbody>${groupedRows(rows, 8)}</tbody>
-        <tfoot><tr><td class="l">Total</td><td>${brl(R.lawyers.reduce((s, r) => s + r.revenue, 0))}</td><td>${brl(k.cost)}</td><td>${money(R.lawyers.reduce((s, r) => s + r.margin, 0))}</td><td></td><td></td><td></td><td></td></tr></tfoot></table></div>`)}
+      ${card('tFin', 'Produtividade financeira por advogado', 'receita = recebimento do caso rateado pelas horas de cada advogado', `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Profissional</th><th>Receita</th><th>Custo</th><th>Margem</th><th>Custo %</th><th>Margem %</th><th>Receita/h</th><th>Custo/h</th></tr></thead><tbody>${groupedRows(rows, 8)}${k.officeRevenue ? `<tr class="group"><td class="l" colspan="8">${areaTag('Receita Escritório')}</td></tr><tr class="clickable" id="officeRow" title="Recebimentos que não vão para nenhum advogado"><td class="l name">Receita Escritório <span class="muted" style="font-weight:400;font-size:12px">· sem advogado</span></td><td>${brl(k.officeRevenue)}</td><td>${brl(0)}</td><td>${money(k.officeRevenue)}</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>` : ''}</tbody>
+        <tfoot><tr><td class="l">Total</td><td>${brl(R.lawyers.reduce((s, r) => s + r.revenue, 0) + (k.officeRevenue || 0))}</td><td>${brl(k.cost)}</td><td>${money(R.lawyers.reduce((s, r) => s + r.margin, 0) + (k.officeRevenue || 0))}</td><td></td><td></td><td></td><td></td></tr></tfoot></table></div>`)}
       <div class="grid g2">
         ${card('tArea', 'Resultado por área', '', `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Área</th><th>Receita</th><th>Custo</th><th>Margem</th><th>Custo %</th><th>Margem %</th></tr></thead><tbody>${R.areas.map(a => `<tr><td class="l">${areaTag(a.area)}</td><td>${brl(a.revenue)}</td><td>${brl(a.cost)}</td><td>${money(a.margin)}</td><td>${pill(a.costPct, 'cost')}</td><td>${pill(a.marginPct, 'margin')}</td></tr>`).join('')}</tbody></table></div><div style="height:14px"></div>${legend([['var(--c-rev)', 'Receita'], ['var(--c-cost)', 'Custo']])}<div class="chart" id="chArea" style="margin-top:8px"></div>`)}
         ${card('cClients', 'Faturamento × custo por cliente', 'top 10', `${legend([['var(--c-rev)', 'Recebido'], ['var(--c-cost)', 'Custo das horas']])}<div class="chart" id="chClients" style="margin-top:10px"></div>`)}
       </div>
       ${card('tCaseFin', 'Saúde financeira por caso', 'custo do caso = horas × custo/hora do advogado no mês', caseFinTable(R.cases.filter(c => c.revenue > 0 || c.cost > 0).slice(0, 25)), '<button class="btn ghost" id="seeCases">Gerenciar casos →</button>')}
-      ${R.unallocated.length ? card('tUn', 'Recebimentos sem horas lançadas', 'não entram no rateio por advogado', `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Caso</th><th class="l">Cliente</th><th>Competência</th><th>Valor</th></tr></thead><tbody>${R.unallocated.map(u => `<tr class="clickable" data-code="${esc(u.caseCode)}"><td class="l">${esc(u.caseCode)} · ${esc(u.title)}</td><td class="l">${esc(u.clientName)}</td><td>${mlabel(u.competence)}</td><td>${brl(u.amount)}</td></tr>`).join('')}</tbody></table></div><div class="note" style="margin-top:10px">Para atribuir esses valores, abra o caso e defina um <b>rateio manual</b> entre os advogados, ou ajuste a competência do recebimento.</div>`) : ''}`;
+      ${R.unallocated.length ? card('tUn', 'Receita Escritório', 'recebimentos que não vão para nenhum advogado — entram no faturamento, na margem do mês e na saúde dos casos e clientes', `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Caso</th><th class="l">Cliente</th><th>Competência</th><th class="l">Origem</th><th>Valor</th></tr></thead><tbody>${R.unallocated.map(u => `<tr class="clickable" data-code="${esc(u.caseCode)}"><td class="l">${esc(u.caseCode)} · ${esc(u.title)}</td><td class="l">${esc(u.clientName)}</td><td>${mlabel(u.competence)}</td><td class="l">${u.explicit ? '<span class="tag office">Definido na consolidação</span>' : '<span class="tag miss">Sem horas no mês</span>'}</td><td>${brl(u.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td class="l">Total</td><td></td><td></td><td></td><td>${brl(k.officeRevenue)}</td></tr></tfoot></table></div><div class="note" style="margin-top:10px">Para atribuir algum desses valores a advogados, use <b>Editar e revisar</b> na consolidação do mês (ou abra o caso e defina um <b>rateio manual</b>).</div>`) : ''}`;
     $$('#tFin tr[data-l]').forEach(tr => tr.onclick = () => openLawyer(tr.dataset.l));
+    if ($('#officeRow')) $('#officeRow').onclick = () => { const t = $('#tUn'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     $$('#tCaseFin tr[data-code], #tUn tr[data-code]').forEach(tr => tr.onclick = () => openCase(tr.dataset.code));
     $('#seeCases').onclick = () => go('cases');
     Charts.grouped($('#chArea'), R.areas, { label: 'area', series: [{ key: 'revenue', color: 'var(--c-rev)' }, { key: 'cost', color: 'var(--c-cost)' }], fmt: brlK, tip: a => `<b>${esc(a.area)}</b>Receita: ${brl(a.revenue)}<br>Custo: ${brl(a.cost)}` });
@@ -547,7 +549,7 @@
       ['all', 'Todos', () => true], ['client', 'Clientes', c => c.hourType !== 'ADM'], ['adm', 'ADM (internos)', c => c.hourType === 'ADM'],
       ['paid', 'Com recebimento', c => c.revenue > 0], ['unpaid', 'Sem recebimento', c => c.hourType !== 'ADM' && !c.revenue],
       ['noarea', 'Área a definir', c => c.hourType !== 'ADM' && (!c.area || c.area === 'A definir')], ['neg', 'Margem negativa', c => c.revenue > 0 && c.margin < 0],
-      ['nohours', 'Recebido sem horas', c => c.unalloc]
+      ['nohours', 'Receita Escritório', c => c.unalloc]
     ];
     const qt = norm(ui.caseSearch).split(/\s+/).filter(Boolean);
     const fn = (chips.find(x => x[0] === ui.caseChip) || chips[0])[2];
@@ -564,7 +566,7 @@
           <div class="spacer"></div><button class="btn" id="newCase">+ Novo caso</button>
         </div>
         ${rows.length ? `<div class="tbl-wrap"><table class="t" id="casesTbl"><thead><tr>${th('code', 'Caso', 'l')}${th('clientName', 'Cliente', 'l')}${th('area', 'Área', 'l')}${th('hourType', 'Tipo de horas', 'l')}${th('hours', 'Horas')}<th class="l">Advogados</th>${th('revenue', 'Recebido')}${th('cost', 'Custo')}${th('margin', 'Margem')}${th('marginPct', 'Margem %')}</tr></thead>
-        <tbody>${rows.map(c => `<tr class="clickable" data-code="${esc(c.code)}"><td class="l" style="white-space:normal;min-width:220px"><div class="name">${esc(c.code)} · ${esc(c.title)}</div>${c.unalloc ? '<div style="font-size:11.5px;color:var(--warn)">Recebimento sem horas no mês</div>' : c.split ? '<div style="font-size:11.5px;color:var(--text-3)">Rateio manual</div>' : ''}</td><td class="l" style="white-space:normal;min-width:160px">${esc(c.clientName)}</td><td class="l wrap">${areasTag(c.areas)}</td><td class="l">${typeTag(c.hourType)}</td><td>${hnum(c.hours)}</td><td class="l"><span class="avs">${Object.keys(c.lawyers).slice(0, 5).map(n => `<span class="av" title="${esc(n)} · ${hrs(c.lawyers[n])}" style="background:${avColor(n)}">${esc(initials(n))}</span>`).join('')}</span></td><td>${c.revenue ? brl(c.revenue) : '<span class="muted">—</span>'}</td><td>${brl(c.cost)}</td><td>${c.revenue ? money(c.margin) : '<span class="muted">—</span>'}</td><td>${c.revenue ? pill(c.marginPct, 'margin') : pill(null)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhum caso encontrado com esses critérios.</div>'}
+        <tbody>${rows.map(c => `<tr class="clickable" data-code="${esc(c.code)}"><td class="l" style="white-space:normal;min-width:220px"><div class="name">${esc(c.code)} · ${esc(c.title)}</div>${c.unalloc ? '<div style="font-size:11.5px;color:var(--c-office)">Receita Escritório (sem advogado)</div>' : c.split ? '<div style="font-size:11.5px;color:var(--text-3)">Rateio manual</div>' : ''}</td><td class="l" style="white-space:normal;min-width:160px">${esc(c.clientName)}</td><td class="l wrap">${areasTag(c.areas)}</td><td class="l">${typeTag(c.hourType)}</td><td>${hnum(c.hours)}</td><td class="l"><span class="avs">${Object.keys(c.lawyers).slice(0, 5).map(n => `<span class="av" title="${esc(n)} · ${hrs(c.lawyers[n])}" style="background:${avColor(n)}">${esc(initials(n))}</span>`).join('')}</span></td><td>${c.revenue ? brl(c.revenue) : '<span class="muted">—</span>'}</td><td>${brl(c.cost)}</td><td>${c.revenue ? money(c.margin) : '<span class="muted">—</span>'}</td><td>${c.revenue ? pill(c.marginPct, 'margin') : pill(null)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhum caso encontrado com esses critérios.</div>'}
       </div>
       <div class="note">O <b>caso</b> é o centro do sistema: nele ficam vinculadas as horas lançadas, o cliente, a área, os advogados e os valores pagos. Clique em um caso para editar área, tipo de horas (cliente ou ADM), recebimentos e regra de rateio.</div>`;
     $('#cSearch').oninput = e => { ui.caseSearch = e.target.value; const p = e.target.selectionStart; vCases(R); const i = $('#cSearch'); i.focus(); i.setSelectionRange(p, p); };
@@ -699,7 +701,7 @@
     st.entries.forEach(e => { const k = String(e.caseCode); (lawyersByCase[k] = lawyersByCase[k] || {})[e.lawyer] = (lawyersByCase[k][e.lawyer] || 0) + e.hours; hoursByCase[k] = (hoursByCase[k] || 0) + e.hours; });
     const kw = (Store.state.settings.excludeKeyword || '').toLowerCase();
     const totalH = st.entries.filter(e => !(kw && (e.note || '').toLowerCase().includes(kw))).reduce((a, e) => a + e.hours, 0);
-    const all = Object.values(st.cases).map(d => { const L = Engine.stagingLines(Store.state, st, d).filter(l => !l.removed && l.hours > 0); const lw = {}; L.forEach(l => lw[l.name] = l.hours); return Object.assign({}, d, { hours: L.reduce((a, l) => a + l.hours, 0), lawyers: lw }); });
+    const all = Object.values(st.cases).map(d => { const L = Engine.stagingLines(Store.state, st, d).filter(l => !l.removed && (l.hours > 0 || (d.split && d.split[l.name] != null))); const lw = {}; L.forEach(l => lw[l.name] = l.hours); return Object.assign({}, d, { hours: L.reduce((a, l) => a + l.hours, 0), lawyers: lw, office: !L.length && !(d.split && Object.keys(d.split).length) }); });
     ui.consOpen = ui.consOpen || new Set();
     const chips = [
       ['all', 'Todos', () => true], ['pend', 'Pendentes', d => !consComplete(d)], ['off', 'Não considerados', d => d.include === false], ['new', 'Casos novos', d => d.isNew], ['client', 'Clientes', d => d.hourType !== 'ADM'], ['adm', 'ADM', d => d.hourType === 'ADM'], ['paid', 'Com valor recebido', d => recSum(d) > 0]
@@ -750,7 +752,7 @@
         ${rows.length ? `<div class="tbl-wrap"><table class="t" id="consTbl"><thead><tr><th class="l" style="width:34px"><input type="checkbox" id="selAll" title="Selecionar todas as linhas visíveis" ${allSel ? 'checked' : ''}></th><th class="l">Caso</th><th class="l">Considerar no dashboard</th><th class="l">Advogados</th><th>Horas</th><th class="l">Tipo de horas</th><th class="l">Área</th><th>Valor recebido (${mlabel(st.competence)})</th><th></th></tr></thead><tbody>
           ${rows.map(d => `<tr class="${d.include === false ? 'rowoff' : consComplete(d) ? 'rowdone' : 'rowpend'}" data-code="${esc(d.code)}">
             <td class="l"><input type="checkbox" data-sel="${esc(d.code)}" ${ui.consSel.has(String(d.code)) ? 'checked' : ''}></td>
-            <td class="l wrap" style="min-width:230px"><div class="name">${esc(d.code)} · ${esc(d.title)} ${d.isNew ? '<span class="tag cli" style="margin-left:4px">novo</span>' : ''}</div><div class="muted" style="font-size:12px">${esc(d.clientName)}</div></td>
+            <td class="l wrap" style="min-width:230px"><div class="name">${esc(d.code)} · ${esc(d.title)} ${d.isNew ? '<span class="tag cli" style="margin-left:4px">novo</span>' : ''}</div><div class="muted" style="font-size:12px">${esc(d.clientName)}</div>${d.office && recSum(d) > 0 ? '<span class="tag office" style="margin-top:4px" title="Sem advogados com horas: o valor não vai para nenhum advogado">Receita Escritório</span>' : ''}</td>
             <td class="l"><div class="seg sm" data-inc="${esc(d.code)}"><button type="button" data-v="1" class="${d.include !== false ? 'on' : ''}">SIM</button><button type="button" data-v="0" class="${d.include === false ? 'on off' : ''}">NÃO</button></div></td>
             <td class="l"><button class="btn ghost" data-open="${esc(d.code)}" title="Incluir/remover advogados, ajustar horas e ver o rateio" style="padding:0 6px"><span class="avs">${Object.entries(d.lawyers).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n, h]) => `<span class="av" title="${esc(n)} · ${hrs(h)}" style="background:${avColor(n)}">${esc(initials(n))}</span>`).join('')}</span><span style="margin-left:6px;font-size:12.5px">${Object.keys(d.lawyers).length || 'Nenhum'} ${ui.consOpen.has(String(d.code)) ? '▴' : '▾'}</span></button></td>
             <td><b>${hnum(d.hours)}</b></td>
@@ -865,7 +867,7 @@
         ${isAdm ? '<span class="tag adm">Caso ADM</span>' : ''}${`
         <span class="muted" style="font-size:12.5px">Rateio do valor recebido:</span>
         <div class="toggle" data-smode><button type="button" data-s="auto" class="${manual ? '' : 'on'}">Automático (por horas)</button><button type="button" data-s="man" class="${manual ? 'on' : ''}">Manual</button></div>
-        <span class="muted" style="font-size:12.5px">${manual ? 'Participação definida manualmente (% ou R$) — o total deve somar 100%.' : caseSplit ? 'O caso tem <b>rateio manual</b> na ficha do caso; ele prevalece sobre as horas.' : value ? `${brl(value)} rateado pelas horas consideradas.` : 'Informe o valor recebido para ver o rateio.'}</span>`}</div>
+        <span class="muted" style="font-size:12.5px">${manual ? 'Participação definida manualmente (% ou R$) — o total deve somar 100%.' : caseSplit ? 'O caso tem <b>rateio manual</b> na ficha do caso; ele prevalece sobre as horas.' : value && !active.length ? 'Sem advogados com horas — o valor vai para a <b>Receita Escritório</b>.' : value ? `${brl(value)} rateado pelas horas consideradas.` : 'Informe o valor recebido para ver o rateio.'}</span>`}</div>
       <table class="t" style="background:var(--surface);border:1px solid var(--border);border-radius:10px">
         <thead><tr><th class="l">Advogado</th><th class="l">Área no caso</th><th>Horas na planilha</th><th>Horas consideradas</th><th>Participação (%)</th><th>Valor rateado (R$)</th><th></th></tr></thead>
         <tbody>${lines.map(l => `<tr style="${l.removed ? 'opacity:.55' : ''}">
@@ -887,7 +889,7 @@
         ${manual ? '<button class="btn ghost" data-fillh>Voltar ao rateio pelas horas</button>' : ''}
       </div>
       <div class="muted" style="font-size:12px;margin-top:6px">A área escolhida para o advogado vale só neste caso e é usada nos números por área. Ajustes de horas viram lançamentos “Ajuste manual na consolidação”.</div>
-      ${value && !active.length && !split ? '<div class="note warn" style="margin-top:10px">Sem advogados com horas, o valor entra no faturamento mas não é rateado. Inclua um advogado ou use o rateio manual.</div>' : ''}`;
+      ${value && !active.length && !split ? `<div class="note" style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${areaTag('Receita Escritório')} Sem advogados com horas: ${brl(value)} vai para a <b>Receita Escritório</b> (não vai para nenhum advogado, mas entra no faturamento e na saúde do caso, do cliente e do mês).</span><button class="btn" data-assign style="margin-left:auto">Atribuir a advogado…</button></div>` : ''}`;
   }
   function bindDetail(st, code) {
     const d = st.cases[String(code)], root = $(`#consTbl [data-detail="${code}"]`); if (!root || !d) return;
@@ -929,6 +931,7 @@
       if (d.split && d.split[from] != null) { d.split[to] = d.split[from]; delete d.split[from]; }
       done();
     });
+    if ($('[data-assign]', root)) $('[data-assign]', root).onclick = () => openConsReceipts(code);
     if ($('[data-fillh]', root)) $('[data-fillh]', root).onclick = () => { d.split = hoursSplit(); done(); };
     $$('[data-rm]', root).forEach(b => b.onclick = () => {
       const name = b.dataset.rm, l = lines().find(x => x.name === name);
@@ -965,32 +968,83 @@
     if (!recs.length) recs.push({ id: '', paidOn: '', amount: 0, note: '', competence: st.competence });
     const row = (r, i) => `<div class="rec" data-i="${i}" style="grid-template-columns:130px 1fr 1.4fr 32px"><input class="inp" type="date" data-f="paidOn" value="${esc(r.paidOn || '')}" title="Pago em"><input class="inp" type="number" step="0.01" min="0" data-f="amount" value="${r.amount || ''}" placeholder="Valor R$"><input class="inp" data-f="note" value="${esc(r.note || '')}" placeholder="Observação (ex.: extrato Itaú)"><button class="btn ghost icon-btn danger" data-del="${i}">${svgIcon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')}</button></div>`;
     const known = Store.state.cases;
+    // caso sem advogados com horas: o valor vai para a Receita Escritório ou para advogado(s) escolhido(s)
+    const noLaw = isNew || (!Engine.stagingLines(Store.state, st, d).some(l => !l.removed && l.hours > 0) && !(d.hourType === 'ADM'));
+    let law = d.split && Object.keys(d.split).length ? Object.entries(d.split).map(([name, pct]) => ({ name, pct: +pct || 0 })) : [];
+    const destLaw = law.length > 0;
+    if (!law.length) law = [{ name: '', pct: 100 }];
+    const lawOpts = Store.state.lawyers.slice().sort((a, b) => a.name.localeCompare(b.name));
     openDrawer(`
       <div class="dh"><div style="flex:1"><h2>${isNew ? 'Recebimento de caso sem horas' : esc(d.code) + ' · ' + esc(d.title)}</h2><div class="sub">Competência ${mlabel(st.competence)}${isNew ? ' · para pagamentos de casos que não aparecem nesta planilha' : ' · ' + esc(d.clientName)}</div></div>${closeX}</div>
       <div class="db">
-        ${isNew ? `<div class="sec"><h4>Caso</h4><div class="form"><div class="fld full"><label>Caso</label><input class="inp" id="rcCase" list="dlAllCases" placeholder="Código do caso (ex.: 6466)"><datalist id="dlAllCases">${known.map(c => `<option value="${esc(c.code)}">${esc(c.code + ' · ' + c.title + ' · ' + c.clientName)}</option>`).join('')}</datalist></div><div class="fld"><label>Título (se for caso novo)</label><input class="inp" id="rcTitle"></div><div class="fld"><label>Cliente (se for caso novo)</label><input class="inp" id="rcClient" list="dlCli2"><datalist id="dlCli2">${[...new Set(known.filter(x => x.clientCode != null).map(x => x.clientName))].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div></div><div class="note" style="margin-top:10px">Sem horas lançadas na competência, o valor entra no faturamento mas não é rateado entre advogados — defina um rateio manual na ficha do caso, se quiser atribuí-lo.</div></div>` : ''}
+        ${isNew ? `<div class="sec"><h4>Caso</h4><div class="form"><div class="fld full"><label>Caso</label><input class="inp" id="rcCase" list="dlAllCases" placeholder="Código do caso (ex.: 6466)"><datalist id="dlAllCases">${known.map(c => `<option value="${esc(c.code)}">${esc(c.code + ' · ' + c.title + ' · ' + c.clientName)}</option>`).join('')}</datalist></div><div class="fld"><label>Título (se for caso novo)</label><input class="inp" id="rcTitle"></div><div class="fld"><label>Cliente (se for caso novo)</label><input class="inp" id="rcClient" list="dlCli2"><datalist id="dlCli2">${[...new Set(known.filter(x => x.clientCode != null).map(x => x.clientName))].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist></div></div></div>` : ''}
         <div class="sec"><h4>Pagamentos</h4><div id="rcRows">${recs.map(row).join('')}</div><button class="btn" id="rcAdd" type="button">+ Outro pagamento</button></div>
+        ${noLaw ? `<div class="sec" id="rcDestSec"><h4>Para quem vai este valor?</h4>
+          <div class="muted" style="font-size:12.5px;margin-bottom:10px">${isNew ? 'Casos sem horas na planilha não têm advogados para ratear o valor.' : 'Este caso não tem advogados com horas nesta competência.'} Escolha o destino do recebimento:</div>
+          <label class="dest"><input type="radio" name="rcDest" value="office" ${destLaw ? '' : 'checked'}><span><b>Receita Escritório</b><br><span class="muted">Não vai para nenhum advogado. Entra no faturamento e na margem do mês e na saúde financeira do caso e do cliente.</span></span></label>
+          <label class="dest"><input type="radio" name="rcDest" value="law" ${destLaw ? 'checked' : ''}><span><b>Atribuir a advogado(s)</b><br><span class="muted">O valor entra na receita do(s) advogado(s) escolhido(s), pelo percentual informado.</span></span></label>
+          <div id="rcLaw" style="margin-top:10px${destLaw ? '' : ';display:none'}"><div id="rcLawRows"></div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><button class="btn" type="button" id="rcLawAdd">+ Advogado</button><span id="rcLawSum" class="muted" style="font-size:12.5px"></span></div></div>
+        </div>` : ''}
       </div>
       <div class="df"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="rcSave">Aplicar</button></div>`, dr => {
       const read = () => $$('.rec[data-i]', dr).forEach(el => { const r = recs[+el.dataset.i]; $$('[data-f]', el).forEach(i => r[i.dataset.f] = i.dataset.f === 'amount' ? parseFloat(i.value) || 0 : i.value); });
       const draw = () => { $('#rcRows', dr).innerHTML = recs.map(row).join(''); $$('[data-del]', dr).forEach(b => b.onclick = () => { read(); recs.splice(+b.dataset.del, 1); draw(); }); };
       draw();
       $('#rcAdd', dr).onclick = () => { read(); recs.push({ id: '', paidOn: '', amount: 0, note: '', competence: st.competence }); draw(); };
+      const lawSum = () => law.reduce((a, x) => a + (+x.pct || 0), 0);
+      const drawLaw = () => {
+        if (!$('#rcLawRows', dr)) return;
+        $('#rcLawRows', dr).innerHTML = law.map((x, i) => `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px" data-li="${i}"><select class="inp" data-lw style="flex:1;min-width:200px"><option value="">Escolha o advogado…</option>${lawOpts.map(l => `<option value="${esc(l.name)}" ${l.name === x.name ? 'selected' : ''}>${esc(l.name)}${l.area ? ' · ' + esc(l.area) : ''}</option>`).join('')}</select><input class="inp" type="number" min="0" max="100" step="0.01" data-lp value="${x.pct}" style="width:90px;text-align:right"><span class="muted">%</span><button class="btn ghost icon-btn danger" type="button" data-lx title="Remover">${svgIcon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')}</button></div>`).join('');
+        const t = lawSum(), off = Math.abs(t - 100) > 0.01;
+        $('#rcLawSum', dr).innerHTML = `Total: <b class="${off ? 'neg' : 'pos'}">${nf(2).format(t)}%</b>${off ? ' — precisa somar 100%' : ''}`;
+        $$('[data-li]', dr).forEach(el => {
+          const x = law[+el.dataset.li];
+          $('[data-lw]', el).onchange = e => { x.name = e.target.value; };
+          $('[data-lp]', el).oninput = e => { x.pct = Math.max(0, parseFloat(String(e.target.value).replace(',', '.')) || 0); const t2 = lawSum(), off2 = Math.abs(t2 - 100) > 0.01; $('#rcLawSum', dr).innerHTML = `Total: <b class="${off2 ? 'neg' : 'pos'}">${nf(2).format(t2)}%</b>${off2 ? ' — precisa somar 100%' : ''}`; };
+          $('[data-lx]', el).onclick = () => { law.splice(+el.dataset.li, 1); if (!law.length) law.push({ name: '', pct: 100 }); drawLaw(); };
+        });
+      };
+      drawLaw();
+      $$('input[name=rcDest]', dr).forEach(r => r.onchange = () => { $('#rcLaw', dr).style.display = $('input[name=rcDest]:checked', dr).value === 'law' ? '' : 'none'; });
+      if ($('#rcLawAdd', dr)) $('#rcLawAdd', dr).onclick = () => { const rest = Math.max(0, Math.round((100 - lawSum()) * 100) / 100); law.push({ name: '', pct: rest }); drawLaw(); };
+      // aplica o destino escolhido ao caso da consolidação
+      const applyDest = t => {
+        if (!noLaw || !$('#rcDestSec', dr)) return true;
+        if (Engine.stagingLines(Store.state, st, t).some(l => !l.removed && l.hours > 0)) return true; // caso já tem advogados com horas: rateio normal
+        const dest = $('input[name=rcDest]:checked', dr).value;
+        const addedZero = Engine.stagingLines(Store.state, st, t).filter(l => l.added && !l.hours).map(l => l.name);
+        if (dest === 'office') {
+          t.office = true; t.split = null;
+          if (t.hours) addedZero.forEach(n => delete t.hours[n]);
+          return true;
+        }
+        const rows = law.filter(x => x.name);
+        if (!rows.length) { toast('Escolha o advogado que vai receber o valor'); return false; }
+        if (new Set(rows.map(x => x.name)).size !== rows.length) { toast('O mesmo advogado aparece duas vezes'); return false; }
+        if (Math.abs(rows.reduce((a, x) => a + x.pct, 0) - 100) > 0.01) { toast('A participação dos advogados precisa somar 100%'); return false; }
+        t.office = false; t.split = {}; t.hours = t.hours || {};
+        if (t.hours) addedZero.filter(n => !rows.some(x => x.name === n)).forEach(n => delete t.hours[n]);
+        t.removed = (t.removed || []).filter(n => !rows.some(x => x.name === n));
+        rows.forEach(x => { t.split[x.name] = x.pct; if (t.hours[x.name] == null) t.hours[x.name] = 0; });
+        return true;
+      };
       $('#rcSave', dr).onclick = () => {
         read();
         const clean = recs.filter(r => r.amount > 0).map(r => Object.assign(r, { competence: st.competence }));
         if (isNew) {
           const cc = parseInt($('#rcCase', dr).value, 10);
           if (!cc) { toast('Informe o código do caso'); return; }
-          if (st.cases[String(cc)]) { st.cases[String(cc)].receipts = clean; }
+          if (st.cases[String(cc)]) { if (!applyDest(st.cases[String(cc)])) return; st.cases[String(cc)].receipts = clean; }
           else {
             const ex = known.find(c => c.code === cc);
             const cn = ex ? ex.clientName : $('#rcClient', dr).value.trim(), kc = known.find(c => c.clientName === cn && c.clientCode != null);
             st.cases[String(cc)] = { code: cc, title: ex ? ex.title : ($('#rcTitle', dr).value.trim() || 'Caso ' + cc), clientName: cn, clientCode: ex ? ex.clientCode : (kc ? kc.clientCode : null),
-              hourType: ex ? ex.hourType : 'CLIENTE', area: ex ? ex.area : 'A definir', areaSuggested: false, isNew: !ex, manual: true, receipts: clean,
+              hourType: ex ? ex.hourType : 'CLIENTE', area: ex ? ex.area : 'A definir', areas: ex ? Engine.caseAreas(ex) : [], lawyerAreas: Object.assign({}, (ex && ex.lawyerAreas) || {}), areaSuggested: false, isNew: !ex, manual: true, receipts: clean,
               reviewed: false };
+            if (!applyDest(st.cases[String(cc)])) { delete st.cases[String(cc)]; return; }
           }
-        } else d.receipts = clean;
+        } else { if (!applyDest(d)) return; d.receipts = clean; }
         consSave(); closeDrawer(); vConsolidation();
       };
     });
