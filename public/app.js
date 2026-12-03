@@ -1050,6 +1050,50 @@
     });
   }
 
+  // ---------- Baixar a planilha importada (.xlsx no layout do Time Sheet, pode ser reimportada) ----------
+  function saveBlob(blob, name) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+  function downloadBatch(id) {
+    const st = Store.state, isStg = id === '__staging';
+    const b = isStg ? null : Engine.importBatches(st).find(x => x.id === id);
+    const list = (isStg ? st.staging.entries : Engine.batchEntries(st, id)).slice().sort((a, c) => (a.date < c.date ? -1 : a.date > c.date ? 1 : String(a.id).localeCompare(String(c.id))));
+    const fileName = isStg ? st.staging.fileName : b ? b.fileName : 'timesheet.xlsx';
+    const ym = d => d.slice(5, 7) + '/' + d.slice(0, 4);
+    const sheet = list.filter(e => !e.manual), adj = list.filter(e => e.manual);
+    const cols = [{ header: 'Código', width: 12, type: 'number' }, { header: 'Data', width: 12, type: 'date' }, { header: 'Nome Prof. Real', width: 34 }, { header: 'Cliente', width: 10, type: 'number' },
+      { header: 'Razão Social', width: 36 }, { header: 'Caso', width: 9, type: 'number' }, { header: 'Caso Real', width: 40 }, { header: 'Complemento', width: 50 }, { header: 'Ano-Mês', width: 10 },
+      { header: 'Tempo Real', width: 11, type: 'time' }, { header: 'Horas (decimal)', width: 14, type: 'number' }];
+    const row = e => [/^\d+$/.test(String(e.id)) ? +e.id : String(e.id), e.date, e.lawyer, e.clientCode, e.clientName, e.caseCode, e.caseTitle, e.note || '', ym(e.date), e.hours, Math.round(e.hours * 100) / 100];
+    const sheets = [{ name: 'Lançamentos', columns: cols, rows: sheet.map(row) }];
+    if (adj.length) sheets.push({ name: 'Ajustes da consolidação', columns: [{ header: 'Data', width: 12, type: 'date' }, { header: 'Advogado', width: 34 }, { header: 'Caso', width: 9, type: 'number' }, { header: 'Caso Real', width: 40 }, { header: 'Cliente', width: 36 }, { header: 'Horas ajustadas (+/-)', width: 18, type: 'number' }, { header: 'Observação', width: 34 }],
+      rows: adj.map(e => [e.date, e.lawyer, e.caseCode, e.caseTitle, e.clientName, Math.round(e.hours * 100) / 100, e.note || 'Ajuste manual na consolidação']) });
+    const base = fileName.replace(/\.xlsx?$/i, '');
+    const comp = isStg ? st.staging.competence : b && b.competence;
+    try { saveBlob(XLSX_LITE.writeWorkbook(sheets), `${base}${comp ? ' - ' + comp : ''}.xlsx`); toast('Planilha baixada (' + nf(0).format(sheet.length) + ' lançamentos)'); }
+    catch (e) { toast('Não foi possível gerar a planilha: ' + e.message); }
+  }
+
+  // ---------- Exportar em PDF (impressão da tela atual, sem menus e botões) ----------
+  function exportPDF() {
+    const v = VIEWS.find(x => x.id === ui.view) || { name: 'Relatório' };
+    const tabName = ui.view === 'settings' ? (($('#setTabs button.on') || {}).textContent || '') : '';
+    const title = v.name + (tabName ? ' · ' + tabName : '');
+    const sub = $('#subtitle').textContent;
+    const logo = ($('.brand-logo img') || {}).src || '';
+    const who = Auth.user ? Auth.user.name || Auth.user.email : '';
+    $('#printHead').innerHTML = `<div class="ph-row">${logo ? `<div class="ph-logo"><img src="${logo}" alt=""></div>` : ''}<div style="flex:1"><div class="ph-title">${esc(title)}</div><div class="ph-sub">${esc(sub || '')}</div></div><div class="ph-meta">Relatório de Produtividade<br>Gerado em ${new Date().toLocaleString('pt-BR')}${who ? '<br>por ' + esc(who) : ''}</div></div>`;
+    const prevTitle = document.title, prevTheme = document.documentElement.dataset.theme;
+    const per = sub ? ' - ' + sub.split(' · ')[0].replace(/\//g, '-') : '';
+    document.title = `Cerqueira Leite - ${title.replace(/ · /g, ' - ')}${per}`;
+    closeDrawer();
+    if (prevTheme === 'dark') { document.documentElement.dataset.theme = 'light'; if (ui.R) render(); }
+    const restore = () => { window.removeEventListener('afterprint', restore); document.title = prevTitle; if (prevTheme === 'dark') { document.documentElement.dataset.theme = 'dark'; if (ui.R) render(); } };
+    window.addEventListener('afterprint', restore);
+    setTimeout(() => { try { window.print(); } catch (e) { toast('Não foi possível abrir a impressão: ' + e.message); restore(); } }, 350);
+  }
+
   // ---------- Dados importados (ver planilhas e excluir/limpar) ----------
   function vData() {
     const st = Store.state, B = Engine.importBatches(st), stg = st.staging;
@@ -1065,8 +1109,8 @@
       </div>
       ${card('cBatches', 'Planilhas importadas', 'cada importação calculada vira um lote de lançamentos', `
         ${B.length || stg ? `<div class="tbl-wrap"><table class="t" id="batchTbl"><thead><tr><th class="l">Planilha</th><th class="l">Período dos lançamentos</th><th>Competência</th><th>Lançamentos</th><th>Horas</th><th>Advogados</th><th>Casos</th><th class="l">Situação</th><th></th></tr></thead><tbody>
-          ${stg ? `<tr><td class="l wrap"><div class="name">${esc(stg.fileName)}</div><div class="muted" style="font-size:12px">importada em ${new Date(stg.importedAt).toLocaleString('pt-BR')}</div></td><td class="l">${dmy(stg.from)} a ${dmy(stg.to)}</td><td>${mlabel(stg.competence)}</td><td>${nf(0).format(stg.entries.length)}</td><td>${hnum(stg.entries.reduce((a, e) => a + e.hours, 0))}</td><td>${new Set(stg.entries.map(e => e.lawyer)).size}</td><td>${Object.keys(stg.cases).length}</td><td class="l"><span class="tag adm">${stg.reopenOf ? 'Em revisão' : 'Aguardando cálculo'}</span></td><td><button class="btn" data-view="__staging">Ver</button> <button class="btn" id="openCons">Consolidar</button> <button class="btn danger" id="dropStg">Descartar</button></td></tr>` : ''}
-          ${B.map(b => `<tr><td class="l wrap"><div class="name">${esc(b.fileName)}</div><div class="muted" style="font-size:12px">${b.appliedAt ? 'calculada em ' + new Date(b.appliedAt).toLocaleString('pt-BR') : 'importada antes do registro de lotes'}</div></td><td class="l">${dmy(b.from)} a ${dmy(b.to)}</td><td>${b.competence ? mlabel(b.competence) : '—'}</td><td>${nf(0).format(b.entries)}</td><td>${hnum(b.hours)}</td><td>${b.lawyers}</td><td>${b.cases}</td><td class="l"><span class="tag cli">No sistema</span></td><td><button class="btn" data-view="${esc(b.id)}">Ver</button> ${b.legacy ? '' : `<button class="btn" data-reopen="${esc(b.id)}" title="Reabrir a consolidação desta planilha para editar e revisar">Editar e revisar</button> `}<button class="btn danger" data-del="${esc(b.id)}">Excluir</button></td></tr>`).join('')}
+          ${stg ? `<tr><td class="l wrap"><div class="name">${esc(stg.fileName)}</div><div class="muted" style="font-size:12px">importada em ${new Date(stg.importedAt).toLocaleString('pt-BR')}</div></td><td class="l">${dmy(stg.from)} a ${dmy(stg.to)}</td><td>${mlabel(stg.competence)}</td><td>${nf(0).format(stg.entries.length)}</td><td>${hnum(stg.entries.reduce((a, e) => a + e.hours, 0))}</td><td>${new Set(stg.entries.map(e => e.lawyer)).size}</td><td>${Object.keys(stg.cases).length}</td><td class="l"><span class="tag adm">${stg.reopenOf ? 'Em revisão' : 'Aguardando cálculo'}</span></td><td><button class="btn" data-view="__staging">Ver</button> <button class="btn" data-dl="__staging" title="Baixar a planilha importada (.xlsx)">Baixar</button> <button class="btn" id="openCons">Consolidar</button> <button class="btn danger" id="dropStg">Descartar</button></td></tr>` : ''}
+          ${B.map(b => `<tr><td class="l wrap"><div class="name">${esc(b.fileName)}</div><div class="muted" style="font-size:12px">${b.appliedAt ? 'calculada em ' + new Date(b.appliedAt).toLocaleString('pt-BR') : 'importada antes do registro de lotes'}</div></td><td class="l">${dmy(b.from)} a ${dmy(b.to)}</td><td>${b.competence ? mlabel(b.competence) : '—'}</td><td>${nf(0).format(b.entries)}</td><td>${hnum(b.hours)}</td><td>${b.lawyers}</td><td>${b.cases}</td><td class="l"><span class="tag cli">No sistema</span></td><td><button class="btn" data-view="${esc(b.id)}">Ver</button> <button class="btn" data-dl="${esc(b.id)}" title="Baixar a planilha importada (.xlsx)">${svgIcon('<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>')}Baixar</button> ${b.legacy ? '' : `<button class="btn" data-reopen="${esc(b.id)}" title="Reabrir a consolidação desta planilha para editar e revisar">Editar e revisar</button> `}<button class="btn danger" data-del="${esc(b.id)}">Excluir</button></td></tr>`).join('')}
         </tbody></table></div>` : '<div class="empty">Nenhuma planilha importada. Use a <b>Consolidação</b> para importar a planilha do Time Sheet.</div>'}
         <div class="note" style="margin-top:12px">Ao reimportar uma planilha, lançamentos com o mesmo Código são atualizados e passam para o lote mais recente — nada é duplicado.</div>`)}
       ${card('cClear', 'Limpar dados', '', `
@@ -1082,6 +1126,7 @@
         </div>
         <div class="note warn" style="margin-top:12px">A exclusão não pode ser desfeita. ${Store.mode === 'local' ? 'Se quiser, copie um backup antes (botão ao lado de Restaurar).' : 'Se quiser, exporte um backup antes (botão ao lado de Restaurar).'}</div>`)}`;
     $$('#batchTbl [data-view]').forEach(b => b.onclick = () => openBatch(b.dataset.view));
+    $$('#batchTbl [data-dl]').forEach(b => b.onclick = () => downloadBatch(b.dataset.dl));
     $$('#batchTbl [data-reopen]').forEach(b => b.onclick = () => reopenCons(b.dataset.reopen));
     $$('#batchTbl [data-del]').forEach(b => b.onclick = () => openDelete({ importId: b.dataset.del }, B.find(x => x.id === b.dataset.del).fileName));
     if ($('#openCons')) $('#openCons').onclick = () => go('consolidation');
@@ -1129,7 +1174,8 @@
         <div id="bInfo" class="muted" style="font-size:12.5px"></div>
         <div class="entries" style="max-height:none;flex:1"><table class="t"><thead><tr><th class="l">Data</th><th class="l">Advogado</th><th class="l">Cliente</th><th class="l">Caso</th><th>Horas</th><th class="l">Complemento</th></tr></thead><tbody id="bRows"></tbody></table></div>
       </div>
-      <div class="df">${isStg ? '' : `<button class="btn danger" id="bDel">Excluir esta planilha…</button><div class="spacer"></div>`}<button class="btn" data-close>Fechar</button></div>`, d => {
+      <div class="df">${isStg ? '' : `<button class="btn danger" id="bDel">Excluir esta planilha…</button><div class="spacer"></div>`}<button class="btn" id="bDl">${svgIcon('<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>')}Baixar planilha (.xlsx)</button><button class="btn" data-close>Fechar</button></div>`, d => {
+      $('#bDl', d).onclick = () => downloadBatch(id);
       d.style.width = 'min(1000px,100vw)';
       const draw = () => {
         const qt = norm(q).split(/\s+/).filter(Boolean);
@@ -1653,6 +1699,7 @@
   // ---------- boot ----------
   (async function boot() {
     setTheme(ls.get(THEME_KEY) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+    $('#pdfBtn').onclick = exportPDF;
     $('#themeBtn').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     await Store.detect();
     const user = await Auth.init(Store.mode === 'server' ? API : null);
