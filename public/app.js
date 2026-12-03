@@ -68,7 +68,7 @@
     // descobre se há servidor (API) disponível
     async detect() {
       if (!API) return false;
-      try { const r = await fetch(API + '/health', { cache: 'no-store' }); if (r.ok) { this.mode = 'server'; return true; } } catch (e) { console.warn('API indisponível, usando modo local', e); }
+      try { const r = await fetch(API + '/health', { cache: 'no-store' }); if (r.ok) { this.mode = 'server'; try { this.backend = (await r.json()).backend || 'dotnet'; } catch (e) { this.backend = 'dotnet'; } return true; } } catch (e) { console.warn('API indisponível, usando modo local', e); }
       return false;
     },
     async init() {
@@ -146,6 +146,10 @@
     async deleteData(scope, removeReceipts) {
       if (this.mode === 'server') { const r = await this.req('POST', '/data/delete', Object.assign({ removeReceipts: !!removeReceipts }, scope)); this.state = r.state; return r.result; }
       const p = Engine.deleteData(this.state, scope, removeReceipts); this.persist(); return p;
+    },
+    async reopenStaging(id) {
+      if (this.mode === 'server') { this.state = await this.req('POST', '/staging/reopen', { id }); return this.state.staging; }
+      Engine.reopenConsolidation(this.state, id); this.persist(); return this.state.staging;
     },
     async discardStaging() {
       if (this.mode === 'server') { this.state = await this.req('DELETE', '/staging'); return; }
@@ -237,7 +241,7 @@
     $('#nav').innerHTML = VIEWS.filter(visible).map(v => `<button data-v="${v.id}" class="${ui.view === v.id ? 'on' : ''}">${svgIcon(v.icon)}<span>${v.name}</span>${v.id === 'cases' && pend ? `<span class="count" title="Casos sem área definida">${pend}</span>` : ''}${v.id === 'consolidation' && stg ? '<span class="count" style="background:var(--warn-bg);color:var(--warn)" title="Importação aguardando cálculo">1</span>' : ''}</button>`).join('');
     $('#mnav').innerHTML = VIEWS.filter(visible).map(v => `<button data-v="${v.id}" class="${ui.view === v.id ? 'on' : ''}">${v.name}</button>`).join('');
     $$('#nav button, #mnav button').forEach(b => b.onclick = () => go(b.dataset.v));
-    $('#mode').innerHTML = Store.mode === 'server' ? '<i></i> Conectado à API .NET' : '<i style="background:var(--accent)"></i> Protótipo · dados no navegador';
+    $('#mode').innerHTML = Store.mode === 'server' ? (Store.backend === 'netlify' ? '<i></i> Conectado ao servidor (Netlify)' : '<i></i> Conectado à API .NET') : '<i style="background:var(--accent)"></i> Protótipo · dados no navegador';
     const { first, last } = dataBounds();
     $('#dataInfo').textContent = `${Store.state.entries.length} lançamentos · ${dmy(first)} a ${dmy(last)}`;
     const u = Auth.user;
@@ -298,7 +302,7 @@
     $('#filters').style.display = ['consolidation', 'data', 'settings', 'users'].includes(ui.view) ? 'none' : '';
     if (['consolidation', 'data', 'settings', 'users'].includes(ui.view)) $('#subtitle').textContent = '';
     const stg = Store.state.staging;
-    $('#pendingBar').innerHTML = stg && ui.view !== 'consolidation' ? `<div class="note warn" style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span><b>Importação pendente:</b> ${esc(stg.fileName)} (${dmy(stg.from)} a ${dmy(stg.to)}). Os números abaixo ainda <b>não</b> incluem esses lançamentos.</span><button class="btn" id="goCons" style="margin-left:auto">Ir para a consolidação →</button></div>` : '';
+    $('#pendingBar').innerHTML = stg && ui.view !== 'consolidation' ? `<div class="note warn" style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${stg.reopenOf ? `<b>Consolidação em revisão:</b> ${esc(stg.fileName)} (${mlabel(stg.competence)}). Os números abaixo ainda mostram o cálculo anterior até você recalcular.` : `<b>Importação pendente:</b> ${esc(stg.fileName)} (${dmy(stg.from)} a ${dmy(stg.to)}). Os números abaixo ainda <b>não</b> incluem esses lançamentos.`}</span><button class="btn" id="goCons" style="margin-left:auto">Ir para a consolidação →</button></div>` : '';
     if ($('#goCons')) $('#goCons').onclick = () => go('consolidation');
     Charts.hideTip();
     ({ users: vUsers, settings: vSettings, clients: vClients, data: vData, consolidation: vConsolidation, overview: vOverview, hours: vHours, finance: vFinance, cases: vCases, lawyers: vLawyers })[ui.view](R);
@@ -670,6 +674,11 @@
   const splitBad = d => { const t = splitSum(d); return t != null && splitOff(t, recSum(d)); };
   const consComplete = d => d.include === false || (!splitBad(d) && (d.hourType === 'ADM' || d.hourType === 'ADM' || (Engine.caseAreas(d).length > 0 && !d.areaSuggested)));
   let consSaveT;
+  async function reopenCons(id) {
+    if (Store.state.staging) { toast(Store.state.staging.reopenOf ? 'Já existe uma consolidação em revisão. Recalcule ou descarte antes de abrir outra.' : 'Há uma importação aguardando cálculo. Calcule ou descarte antes de revisar outra consolidação.'); go('consolidation'); return; }
+    try { await Store.reopenStaging(id); ui.consChip = 'all'; ui.consSearch = ''; ui.consSel = new Set(); ui.consOpen = new Set(); toast('Consolidação reaberta para revisão'); renderNav(); go('consolidation'); }
+    catch (e) { toast('Erro ao reabrir: ' + e.message); }
+  }
   function consSave() { clearTimeout(consSaveT); consSaveT = setTimeout(() => Store.saveStaging().catch(e => toast('Erro ao salvar rascunho: ' + e.message)), 400); }
   function vConsolidation() {
     const st = Store.state.staging;
@@ -681,7 +690,8 @@
           <div id="impResult" style="margin-top:12px"></div>
           <div class="steps" style="margin-top:14px"><span><i>1</i>Importar a planilha</span><span><i>2</i>Informar área, tipo de horas e valores recebidos por caso</span><span><i>3</i>Calcular e atualizar o sistema</span></div><div class="muted" style="font-size:12.5px;margin-top:10px">Regras de consolidação, calendário de horas e valores fixos dos advogados ficam em <a href="#settings" id="goSet">Configurações</a>.</div>`)}
 
-        ${card('cHist', 'Histórico de cálculos', '', H.length ? `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Arquivo</th><th class="l">Período</th><th>Competência</th><th>Lançamentos</th><th>Novos</th><th>Casos</th><th>Calculado em</th></tr></thead><tbody>${H.map(h => `<tr><td class="l">${esc(h.fileName)}</td><td class="l">${dmy(h.from)} a ${dmy(h.to)}</td><td>${mlabel(h.competence)}</td><td>${h.rows}</td><td>${h.added}</td><td>${h.cases}</td><td>${new Date(h.appliedAt).toLocaleString('pt-BR')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Os cálculos feitos a partir das importações aparecerão aqui.</div>')}`;
+        ${card('cHist', 'Histórico de cálculos', '', H.length ? `<div class="tbl-wrap"><table class="t"><thead><tr><th class="l">Arquivo</th><th class="l">Período</th><th>Competência</th><th>Lançamentos</th><th>Novos</th><th>Casos</th><th>Calculado em</th><th></th></tr></thead><tbody>${H.map(h => `<tr><td class="l">${esc(h.fileName)}</td><td class="l">${dmy(h.from)} a ${dmy(h.to)}</td><td>${mlabel(h.competence)}</td><td>${h.rows}</td><td>${h.added}</td><td>${h.cases}</td><td>${new Date(h.appliedAt).toLocaleString('pt-BR')}</td><td><button class="btn" data-reopen="${esc(h.id)}" title="Reabrir esta consolidação para editar e revisar. O sistema só muda quando você recalcular.">${svgIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>')}Editar e revisar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Os cálculos feitos a partir das importações aparecerão aqui.</div>')}`;
+      $$('[data-reopen]').forEach(b => b.onclick = () => reopenCons(b.dataset.reopen));
       bindDrop(); if ($('#goSet')) $('#goSet').onclick = e => { e.preventDefault(); ui.setTab = 'rules'; go('settings'); };
       return;
     }
@@ -707,14 +717,16 @@
     const areas = allAreas();
     const find = code => st.cases[String(code)];
     const areaSel = d => areaPicker('c' + d.code, Engine.caseAreas(d), { disabled: d.hourType === 'ADM', warn: d.areaSuggested && d.hourType !== 'ADM' });
+    const calcLbl = st.reopenOf ? 'Recalcular e atualizar o sistema' : 'Calcular e atualizar o sistema', discLbl = st.reopenOf ? 'Descartar alterações' : 'Descartar importação';
     const recCell = d => `<span style="display:inline-flex;gap:4px;align-items:center"><input class="inp cons-money" type="number" min="0" step="0.01" data-amt="${esc(d.code)}" value="${Math.round(recSum(d) * 100) / 100 || ''}" placeholder="R$ 0,00" title="${(d.receipts || []).length > 1 ? d.receipts.length + ' pagamentos — alterar aqui substitui pelo valor total; use + para detalhar' : 'Valor cheio recebido do caso na competência'}">${(d.receipts || []).length > 1 ? `<span class="muted" style="font-size:11.5px">(${d.receipts.length})</span>` : ''}${splitBad(d) ? `<span class="tag miss" title="O rateio manual precisa somar 100%">rateio ${nf(2).format(splitSum(d))}%</span>` : ''}<button class="btn ghost icon-btn" data-recs="${esc(d.code)}" title="Detalhar pagamentos">${svgIcon('<path d="M12 5v14M5 12h14"/>')}</button></span>`;
     $('#view').innerHTML = `
       <div class="card"><div class="card-b" style="padding-top:16px">
         <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
           <div style="flex:1;min-width:260px"><div style="font-weight:650;font-size:15px">${esc(st.fileName)}</div>
             <div class="muted" style="font-size:12.5px">Importado em ${new Date(st.importedAt).toLocaleString('pt-BR')} · lançamentos de ${dmy(st.from)} a ${dmy(st.to)}</div>
-            <div class="steps" style="margin-top:10px"><span class="ok"><i>✓</i>Planilha importada</span><span class="${pend ? '' : 'ok'}"><i>${pend ? '2' : '✓'}</i>Área, tipo de horas e recebimentos</span><span><i>3</i>Calcular</span></div></div>
-          <div class="f"><label>&nbsp;</label><button class="btn" id="consNewFile" title="Substituir esta consolidação por outra planilha">Importar outra planilha</button></div>
+            ${st.reopenOf ? `<div class="note warn" style="margin-top:10px"><b>Revisando consolidação já calculada</b>${st.appliedAt ? ' em ' + new Date(st.appliedAt).toLocaleString('pt-BR') : ''}. O sistema continua com os valores atuais até você clicar em <b>Recalcular e atualizar o sistema</b>. Para sair sem mudar nada, use <b>Descartar alterações</b>.</div>` : ''}
+            <div class="steps" style="margin-top:10px"><span class="ok"><i>✓</i>${st.reopenOf ? 'Consolidação reaberta' : 'Planilha importada'}</span><span class="${pend ? '' : 'ok'}"><i>${pend ? '2' : '✓'}</i>Área, tipo de horas e recebimentos</span><span><i>3</i>Calcular</span></div></div>
+          ${st.reopenOf ? '' : '<div class="f"><label>&nbsp;</label><button class="btn" id="consNewFile" title="Substituir esta consolidação por outra planilha">Importar outra planilha</button></div>'}
           <div class="f"><label>Competência dos recebimentos</label><input type="month" class="inp" id="consComp" value="${esc(st.competence)}"><span class="muted" style="font-size:11.5px;margin-top:2px">mês das horas a que os pagamentos se referem</span></div>
         </div>
         <div class="kpis" style="margin-top:14px">
@@ -750,12 +762,11 @@
       </div>
       <div class="cbar">
         <div class="meta"><span>Casos: <b>${all.length}</b></span><span>Pendentes: <b class="${pend ? 'neg' : ''}">${pend}</b></span><span>Recebido informado: <b>${brl(recTotal)}</b></span>${offN ? `<span>Não considerados: <b>${offN}</b></span>` : ''}<span class="muted">Rascunho salvo automaticamente</span></div>
-        <div class="spacer"></div>
-        <button class="btn danger" id="consDiscard">Descartar importação</button>
-        <button class="btn primary" id="consCalc">${svgIcon('<path d="M5 12l5 5L20 7"/>')}Calcular e atualizar o sistema</button>
+        <div class="cbar-mid"><button class="btn danger" id="consDiscard">${st.reopenOf ? 'Descartar alterações' : 'Descartar importação'}</button></div>
+        <div class="cbar-end"><button class="btn primary" id="consCalc">${svgIcon('<path d="M5 12l5 5L20 7"/>')}${calcLbl}</button></div>
       </div>`;
     $$('[data-calchk]').forEach(b => b.onclick = () => openCalMonth(b.dataset.calchk, () => vConsolidation()));
-    $('#consNewFile').onclick = () => { const fi = $('#fileInput'); fi.onchange = () => { if (fi.files[0]) doImport(fi.files[0]); fi.value = ''; }; fi.click(); };
+    if ($('#consNewFile')) $('#consNewFile').onclick = () => { const fi = $('#fileInput'); fi.onchange = () => { if (fi.files[0]) doImport(fi.files[0]); fi.value = ''; }; fi.click(); };
     $('#consComp').onchange = e => { if (!e.target.value) return; st.competence = e.target.value; consSave(); vConsolidation(); };
     if ($('#goLaw')) $('#goLaw').onclick = e => { e.preventDefault(); go('lawyers'); };
     $('#consSearch').oninput = e => { ui.consSearch = e.target.value; const p = e.target.selectionStart; vConsolidation(); const i = $('#consSearch'); i.focus(); i.setSelectionRange(p, p); };
@@ -790,8 +801,8 @@
     $('#consAdd').onclick = () => openConsReceipts(null);
     $('#consDiscard').onclick = () => {
       const b = $('#consDiscard');
-      if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Clique de novo para descartar'; setTimeout(() => { if ($('#consDiscard')) { delete b.dataset.armed; b.textContent = 'Descartar importação'; } }, 4000); return; }
-      Store.discardStaging().then(() => { toast('Importação descartada'); renderNav(); vConsolidation(); }).catch(e => toast('Erro: ' + e.message));
+      if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Clique de novo para descartar'; setTimeout(() => { if ($('#consDiscard')) { delete b.dataset.armed; b.textContent = discLbl; } }, 4000); return; }
+      Store.discardStaging().then(() => { toast(st.reopenOf ? 'Alterações descartadas — o sistema continua como estava' : 'Importação descartada'); renderNav(); vConsolidation(); }).catch(e => toast('Erro: ' + e.message));
     };
     $('#consCalc').onclick = async () => {
       const b = $('#consCalc'), p = Object.values(st.cases).filter(d => !consComplete(d)).length, off = Object.values(st.cases).filter(d => d.include === false).length;
@@ -812,8 +823,8 @@
       }
       const bad = Object.values(st.cases).filter(d => d.include !== false && splitBad(d));
       if (bad.length) { bad.forEach(d => ui.consOpen.add(String(d.code))); if (ui.consChip !== 'all') ui.consChip = 'all'; vConsolidation(); const tr = $(`#consTbl tr[data-code="${bad[0].code}"]`); if (tr) tr.scrollIntoView({ block: 'center' }); toast(`Rateio manual não fecha 100% em ${bad.length} caso(s): ${bad.map(d => d.code).join(', ')}. Ajuste antes de calcular.`); return; }
-      if (off && !b.dataset.armedOff) { b.dataset.armedOff = 1; b.innerHTML = `${off} caso(s) marcados NÃO não entrarão no sistema — clique de novo`; setTimeout(() => { if ($('#consCalc')) { delete b.dataset.armedOff; b.innerHTML = 'Calcular e atualizar o sistema'; } }, 5000); return; }
-      if (p && !b.dataset.armed) { b.dataset.armed = 1; b.innerHTML = `${p} caso(s) sem área confirmada — clique de novo para calcular assim mesmo`; setTimeout(() => { if ($('#consCalc')) { delete b.dataset.armed; b.innerHTML = 'Calcular e atualizar o sistema'; } }, 5000); return; }
+      if (off && !b.dataset.armedOff) { b.dataset.armedOff = 1; b.innerHTML = `${off} caso(s) marcados NÃO não entrarão no sistema — clique de novo`; setTimeout(() => { if ($('#consCalc')) { delete b.dataset.armedOff; b.innerHTML = calcLbl; } }, 5000); return; }
+      if (p && !b.dataset.armed) { b.dataset.armed = 1; b.innerHTML = `${p} caso(s) sem área confirmada — clique de novo para calcular assim mesmo`; setTimeout(() => { if ($('#consCalc')) { delete b.dataset.armed; b.innerHTML = calcLbl; } }, 5000); return; }
       b.disabled = true; b.textContent = 'Calculando…';
       try {
         clearTimeout(consSaveT); await Store.saveStaging();
@@ -821,9 +832,9 @@
         await Store.applyStaging();
         ui.preset = 'month'; ui.f.from = comp + '-01'; ui.f.to = monthEnd(comp);
         Object.assign(ui.f, { area: '', lawyer: '', client: '', caseCode: '' });
-        toast('Sistema atualizado com a consolidação de ' + mlabel(comp));
+        toast((st.reopenOf ? 'Consolidação revisada e recalculada · ' : 'Sistema atualizado com a consolidação de ') + mlabel(comp));
         renderNav(); go('overview');
-      } catch (e) { toast('Erro ao calcular: ' + e.message); b.disabled = false; b.textContent = 'Calcular e atualizar o sistema'; }
+      } catch (e) { toast('Erro ao calcular: ' + e.message); b.disabled = false; b.textContent = calcLbl; }
     };
     function updateBar() {
       const all2 = Object.values(st.cases).filter(d => d.include !== false), p = all2.filter(d => !consComplete(d)).length;
@@ -1000,8 +1011,8 @@
       </div>
       ${card('cBatches', 'Planilhas importadas', 'cada importação calculada vira um lote de lançamentos', `
         ${B.length || stg ? `<div class="tbl-wrap"><table class="t" id="batchTbl"><thead><tr><th class="l">Planilha</th><th class="l">Período dos lançamentos</th><th>Competência</th><th>Lançamentos</th><th>Horas</th><th>Advogados</th><th>Casos</th><th class="l">Situação</th><th></th></tr></thead><tbody>
-          ${stg ? `<tr><td class="l wrap"><div class="name">${esc(stg.fileName)}</div><div class="muted" style="font-size:12px">importada em ${new Date(stg.importedAt).toLocaleString('pt-BR')}</div></td><td class="l">${dmy(stg.from)} a ${dmy(stg.to)}</td><td>${mlabel(stg.competence)}</td><td>${nf(0).format(stg.entries.length)}</td><td>${hnum(stg.entries.reduce((a, e) => a + e.hours, 0))}</td><td>${new Set(stg.entries.map(e => e.lawyer)).size}</td><td>${Object.keys(stg.cases).length}</td><td class="l"><span class="tag adm">Aguardando cálculo</span></td><td><button class="btn" data-view="__staging">Ver</button> <button class="btn" id="openCons">Consolidar</button> <button class="btn danger" id="dropStg">Descartar</button></td></tr>` : ''}
-          ${B.map(b => `<tr><td class="l wrap"><div class="name">${esc(b.fileName)}</div><div class="muted" style="font-size:12px">${b.appliedAt ? 'calculada em ' + new Date(b.appliedAt).toLocaleString('pt-BR') : 'importada antes do registro de lotes'}</div></td><td class="l">${dmy(b.from)} a ${dmy(b.to)}</td><td>${b.competence ? mlabel(b.competence) : '—'}</td><td>${nf(0).format(b.entries)}</td><td>${hnum(b.hours)}</td><td>${b.lawyers}</td><td>${b.cases}</td><td class="l"><span class="tag cli">No sistema</span></td><td><button class="btn" data-view="${esc(b.id)}">Ver</button> <button class="btn danger" data-del="${esc(b.id)}">Excluir</button></td></tr>`).join('')}
+          ${stg ? `<tr><td class="l wrap"><div class="name">${esc(stg.fileName)}</div><div class="muted" style="font-size:12px">importada em ${new Date(stg.importedAt).toLocaleString('pt-BR')}</div></td><td class="l">${dmy(stg.from)} a ${dmy(stg.to)}</td><td>${mlabel(stg.competence)}</td><td>${nf(0).format(stg.entries.length)}</td><td>${hnum(stg.entries.reduce((a, e) => a + e.hours, 0))}</td><td>${new Set(stg.entries.map(e => e.lawyer)).size}</td><td>${Object.keys(stg.cases).length}</td><td class="l"><span class="tag adm">${stg.reopenOf ? 'Em revisão' : 'Aguardando cálculo'}</span></td><td><button class="btn" data-view="__staging">Ver</button> <button class="btn" id="openCons">Consolidar</button> <button class="btn danger" id="dropStg">Descartar</button></td></tr>` : ''}
+          ${B.map(b => `<tr><td class="l wrap"><div class="name">${esc(b.fileName)}</div><div class="muted" style="font-size:12px">${b.appliedAt ? 'calculada em ' + new Date(b.appliedAt).toLocaleString('pt-BR') : 'importada antes do registro de lotes'}</div></td><td class="l">${dmy(b.from)} a ${dmy(b.to)}</td><td>${b.competence ? mlabel(b.competence) : '—'}</td><td>${nf(0).format(b.entries)}</td><td>${hnum(b.hours)}</td><td>${b.lawyers}</td><td>${b.cases}</td><td class="l"><span class="tag cli">No sistema</span></td><td><button class="btn" data-view="${esc(b.id)}">Ver</button> ${b.legacy ? '' : `<button class="btn" data-reopen="${esc(b.id)}" title="Reabrir a consolidação desta planilha para editar e revisar">Editar e revisar</button> `}<button class="btn danger" data-del="${esc(b.id)}">Excluir</button></td></tr>`).join('')}
         </tbody></table></div>` : '<div class="empty">Nenhuma planilha importada. Use a <b>Consolidação</b> para importar a planilha do Time Sheet.</div>'}
         <div class="note" style="margin-top:12px">Ao reimportar uma planilha, lançamentos com o mesmo Código são atualizados e passam para o lote mais recente — nada é duplicado.</div>`)}
       ${card('cClear', 'Limpar dados', '', `
@@ -1017,6 +1028,7 @@
         </div>
         <div class="note warn" style="margin-top:12px">A exclusão não pode ser desfeita. ${Store.mode === 'local' ? 'Se quiser, copie um backup antes (botão ao lado de Restaurar).' : 'Se quiser, exporte um backup antes (botão ao lado de Restaurar).'}</div>`)}`;
     $$('#batchTbl [data-view]').forEach(b => b.onclick = () => openBatch(b.dataset.view));
+    $$('#batchTbl [data-reopen]').forEach(b => b.onclick = () => reopenCons(b.dataset.reopen));
     $$('#batchTbl [data-del]').forEach(b => b.onclick = () => openDelete({ importId: b.dataset.del }, B.find(x => x.id === b.dataset.del).fileName));
     if ($('#openCons')) $('#openCons').onclick = () => go('consolidation');
     if ($('#dropStg')) $('#dropStg').onclick = () => armed($('#dropStg'), 'Clique de novo para descartar', async () => { await Store.discardStaging(); toast('Importação descartada'); renderNav(); vData(); });
