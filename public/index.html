@@ -139,7 +139,9 @@ table.t{width:100%;border-collapse:separate;border-spacing:0;font-variant-numeri
 .dh{padding:18px 22px;border-bottom:1px solid var(--border);display:flex;gap:12px;align-items:flex-start}
 .dh h2{margin:0;font-size:17px}.dh .sub{color:var(--text-3);font-size:12.5px;margin-top:2px}
 .db{padding:18px 22px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:20px}
-.df{padding:14px 22px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.df{padding:14px 22px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.df .spacer{flex:0 0 24px}
+/* no Netlify o selo "Powered by Netlify" fica no canto inferior direito: afasta os botões dele */
+body.nl .cbar-end{margin-right:190px}@media(max-width:900px){body.nl .cbar-end{margin-right:0}body.nl .cbar{padding-bottom:56px}}
 .sec h4{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3)}
 .form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .form .full{grid-column:1/-1}

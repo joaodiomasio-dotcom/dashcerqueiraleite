@@ -237,7 +237,7 @@
     const pend = Store.state.cases.filter(c => c.hourType !== 'ADM' && (!c.area || c.area === 'A definir')).length;
     const stg = Store.state.staging;
     const visible = v => (v.id !== 'users' || Auth.can('users')) && (!['consolidation', 'data', 'settings'].includes(v.id) || Auth.can('edit'));
-    document.body.classList.toggle('ro', !Auth.can('edit'));
+    document.body.classList.toggle('ro', !Auth.can('edit')); document.body.classList.toggle('nl', Store.backend === 'netlify');
     $('#nav').innerHTML = VIEWS.filter(visible).map(v => `<button data-v="${v.id}" class="${ui.view === v.id ? 'on' : ''}">${svgIcon(v.icon)}<span>${v.name}</span>${v.id === 'cases' && pend ? `<span class="count" title="Casos sem área definida">${pend}</span>` : ''}${v.id === 'consolidation' && stg ? '<span class="count" style="background:var(--warn-bg);color:var(--warn)" title="Importação aguardando cálculo">1</span>' : ''}</button>`).join('');
     $('#mnav').innerHTML = VIEWS.filter(visible).map(v => `<button data-v="${v.id}" class="${ui.view === v.id ? 'on' : ''}">${v.name}</button>`).join('');
     $$('#nav button, #mnav button').forEach(b => b.onclick = () => go(b.dataset.v));
