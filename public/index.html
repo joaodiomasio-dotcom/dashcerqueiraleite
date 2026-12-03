@@ -52,6 +52,14 @@ button,input,select,textarea{font:inherit;color:inherit}
 .top .sub{color:var(--text-3);font-size:12.5px}
 .spacer{flex:1}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.msel-btn{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden}
+.msel-btn span{overflow:hidden;text-overflow:ellipsis}.msel-btn::after{content:"";flex:none;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--text-3)}
+.msel-btn.act{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}.msel-btn .n{flex:none;font-size:11px;background:var(--accent);color:#fff;border-radius:9px;padding:0 6px;margin-left:-4px}
+.msel-pop{position:fixed;z-index:40;width:290px;background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;box-shadow:0 12px 32px rgba(16,24,40,.18);padding:10px;display:flex;flex-direction:column;gap:8px}
+.msel-pop .inp{width:100%}.msel-list{max-height:280px;overflow:auto;display:flex;flex-direction:column;border:1px solid var(--border);border-radius:8px;padding:4px}
+.msel-list label{display:flex;gap:8px;align-items:center;padding:5px 6px;border-radius:6px;font-size:13px;cursor:pointer}.msel-list label:hover{background:var(--surface-2)}
+.msel-list label.all{font-weight:600;border-bottom:1px solid var(--border);border-radius:6px 6px 0 0;margin-bottom:2px}.msel-list label.sp{color:var(--c-office);font-weight:600}
+.msel-foot{display:flex;gap:8px;justify-content:space-between;align-items:center}
 .f{display:flex;flex-direction:column;gap:2px}
 .f label{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);font-weight:600}
 .inp,select.inp{height:34px;border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:0 10px;min-width:0;outline:none}
@@ -153,7 +161,7 @@ textarea.inp{height:70px;padding:8px 10px;resize:vertical}
 .toggle{display:inline-flex;border:1px solid var(--border);border-radius:9px;padding:3px;gap:3px;background:var(--surface-2)}
 .toggle button{all:unset;cursor:pointer;padding:6px 12px;border-radius:7px;font-weight:550;font-size:13px;color:var(--text-2)}
 .toggle button.on{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
-.rec{display:grid;grid-template-columns:110px 120px 1fr 1.2fr 32px;gap:8px;align-items:center;margin-bottom:8px}
+.rec{display:grid;grid-template-columns:110px 120px 1fr 1.2fr auto 32px;gap:8px;align-items:center;margin-bottom:8px}.recoff{display:flex;gap:4px;align-items:center;font-size:12px;color:var(--c-office);white-space:nowrap}
 .rec .inp{width:100%}
 .empty{padding:40px;text-align:center;color:var(--text-3)}
 .drop{border:2px dashed var(--border-strong);border-radius:var(--radius);padding:40px;text-align:center;background:var(--surface);cursor:pointer;transition:.15s}
@@ -249,14 +257,14 @@ body.ro #saveCase,body.ro #saveLawyer,body.ro #calSave,body.ro #calReviewAll,bod
       <div class="filters" id="filters">
         <div class="f"><label>Período</label>
           <div class="seg" id="presets"><button data-p="month">Mês</button><button data-p="quarter">Trimestre</button><button data-p="year">Ano</button><button data-p="all">Tudo</button></div></div>
-        <div class="f"><label>Ano</label><select class="inp" id="fYear" style="min-width:92px"></select></div>
-        <div class="f"><label>Mês</label><select class="inp" id="fMonth" style="min-width:130px"></select></div>
+        <div class="f"><label>Ano</label><button type="button" class="inp msel-btn" id="fYear" style="min-width:96px"></button></div>
+        <div class="f"><label>Mês</label><button type="button" class="inp msel-btn" id="fMonth" style="min-width:140px"></button></div>
         <div class="f"><label>De</label><input type="date" class="inp" id="fFrom"></div>
         <div class="f"><label>Até</label><input type="date" class="inp" id="fTo"></div>
-        <div class="f"><label>Área</label><select class="inp" id="fArea"></select></div>
-        <div class="f"><label>Advogado</label><select class="inp" id="fLawyer" style="max-width:220px"></select></div>
-        <div class="f"><label>Cliente</label><select class="inp" id="fClient" style="max-width:220px"></select></div>
-        <div class="f"><label>Caso</label><select class="inp" id="fCase" style="max-width:220px"></select></div>
+        <div class="f"><label>Área</label><button type="button" class="inp msel-btn" id="fArea" style="min-width:120px"></button></div>
+        <div class="f"><label>Advogado</label><button type="button" class="inp msel-btn" id="fLawyer" style="min-width:150px;max-width:230px"></button></div>
+        <div class="f"><label>Cliente</label><button type="button" class="inp msel-btn" id="fClient" style="min-width:150px;max-width:230px"></button></div>
+        <div class="f"><label>Caso</label><button type="button" class="inp msel-btn" id="fCase" style="min-width:150px;max-width:230px"></button></div>
         <div class="f"><label>&nbsp;</label><button class="btn ghost" id="fClear">Limpar filtros</button></div>
       </div>
     </header>

@@ -92,7 +92,8 @@
     },
     async compute(f) {
       if (this.mode === 'server') {
-        const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v != null && v !== ''));
+        const q = new URLSearchParams();
+        for (const [k, v] of Object.entries(f)) (Array.isArray(v) ? v : [v]).forEach(x => { if (x != null && x !== '') q.append(k, x); });
         return this.req('GET', '/dashboard?' + q);
       }
       return Engine.compute(this.state, f);
@@ -172,7 +173,7 @@
     { id: 'consolidation', name: 'Consolidação', icon: '<path d="M4 5h16M4 12h10M4 19h6"/><path d="M15 16l2.5 2.5L22 14"/>' },
     { id: 'settings', name: 'Configurações', icon: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>' }
   ];
-  const ui = { view: 'overview', f: { from: '', to: '', area: '', lawyer: '', client: '', caseCode: '' }, preset: 'month', caseChip: 'all', caseSearch: '', caseSort: { k: 'revenue', d: -1 }, R: null };
+  const ui = { view: 'overview', f: { from: '', to: '', area: [], lawyer: [], client: [], caseCode: [], months: null }, ym: null, preset: 'month', caseChip: 'all', caseSearch: '', caseSort: { k: 'revenue', d: -1 }, R: null };
 
   function dataBounds() {
     const ds = Store.state.entries.map(e => e.date).sort();
@@ -181,7 +182,7 @@
   }
   const monthEnd = m => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
   function applyPreset(p) {
-    const { first, last } = dataBounds(); const m = last.slice(0, 7); ui.preset = p;
+    const { first, last } = dataBounds(); const m = last.slice(0, 7); ui.preset = p; ui.f.months = null; ui.ym = null;
     if (p === 'month') { ui.f.from = m + '-01'; ui.f.to = monthEnd(m); }
     else if (p === 'quarter') { const d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 3, 1)); ui.f.from = d.toISOString().slice(0, 10); ui.f.to = monthEnd(m); }
     else if (p === 'year') { ui.f.from = m.slice(0, 4) + '-01-01'; ui.f.to = monthEnd(m); }
@@ -191,6 +192,7 @@
   // ---------- filtro de Ano / Mês (atalhos para o período de datas) ----------
   const MONTH_NAMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
   const pad2 = n => String(n).padStart(2, '0');
+  const nextYM = m => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? (y + 1) + '-01' : y + '-' + pad2(mo + 1); };
   const todayYM = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1); };
   function dataYears() {
     const ys = new Set(Store.state.entries.map(e => e.date.slice(0, 4)));
@@ -214,6 +216,7 @@
   }
   function setYM(y, m) {
     if (!y) return;
+    ui.f.months = null; ui.ym = null;
     ui.preset = m ? 'month' : 'year';
     if (m) { ui.f.from = y + '-' + m + '-01'; ui.f.to = monthEnd(y + '-' + m); }
     else { ui.f.from = y + '-01-01'; ui.f.to = yearEnd(y); }
@@ -251,34 +254,95 @@
   }
   function go(v) { if (v === 'data' || v === 'users') { ui.setTab = v; v = 'settings'; } if ((v === 'users' && !Auth.can('users')) || (['consolidation', 'data', 'settings'].includes(v) && !Auth.can('edit'))) v = 'overview'; ui.view = v; location.hash = v; renderNav(); refresh(); }
 
+  // ---------- filtros de seleção múltipla (como o autofiltro do Excel) ----------
+  const OFFICE = 'Receita Escritório';
+  const MS = {};
+  function mselSet(id, options, sel, allLabel, onApply, emptyLabel) {
+    MS[id] = { options, sel: sel || [], allLabel, onApply, emptyLabel };
+    const b = $('#' + id); if (!b) return;
+    const lab = v => (options.find(o => o.v === v) || { t: v }).t;
+    const txt = emptyLabel != null ? emptyLabel : !MS[id].sel.length ? allLabel : lab(MS[id].sel[0]);
+    b.innerHTML = `<span>${esc(txt)}</span>${MS[id].sel.length > 1 && emptyLabel == null ? `<span class="n">+${MS[id].sel.length - 1}</span>` : ''}`;
+    b.title = MS[id].sel.length ? MS[id].sel.map(lab).join(', ') : allLabel;
+    b.classList.toggle('act', MS[id].sel.length > 0);
+  }
+  function mselClose() { const p = $('#mselPop'); if (p) p.remove(); document.removeEventListener('mousedown', mselOutside, true); }
+  function mselOutside(e) { const p = $('#mselPop'); if (p && !p.contains(e.target) && !e.target.closest('.msel-btn')) mselClose(); }
+  function mselOpen(id) {
+    const cur = $('#mselPop'); const was = cur && cur.dataset.id; mselClose(); if (was === id) return;
+    const m = MS[id]; if (!m) return;
+    const all = m.options.map(o => o.v);
+    const tmp = new Set(m.sel.length ? m.sel.filter(v => all.includes(v)) : all);
+    let q = '';
+    const pop = document.createElement('div'); pop.className = 'msel-pop'; pop.id = 'mselPop'; pop.dataset.id = id;
+    pop.innerHTML = `${m.options.length > 12 ? '<input class="inp" data-q placeholder="Pesquisar…">' : ''}<div class="msel-list" data-l></div><div class="msel-foot"><button type="button" class="btn ghost" data-clr>Limpar filtro</button><div style="display:flex;gap:6px"><button type="button" class="btn" data-x>Cancelar</button><button type="button" class="btn primary" data-ok>OK</button></div></div>`;
+    document.body.appendChild(pop);
+    const r = $('#' + id).getBoundingClientRect();
+    pop.style.top = Math.min(r.bottom + 4, innerHeight - pop.offsetHeight - 8) + 'px'; pop.style.left = Math.max(8, Math.min(r.left, innerWidth - 300)) + 'px';
+    const vis = () => m.options.filter(o => !q || norm(o.t).includes(norm(q)));
+    const draw = () => {
+      const V = vis(), allOn = V.length && V.every(o => tmp.has(o.v));
+      $('[data-l]', pop).innerHTML = `<label class="all"><input type="checkbox" data-all ${allOn ? 'checked' : ''}> (Selecionar tudo${q ? ' — resultados' : ''})</label>` +
+        V.map(o => `<label class="${o.sp ? 'sp' : ''}"><input type="checkbox" data-v="${esc(o.v)}" ${tmp.has(o.v) ? 'checked' : ''}> ${esc(o.t)}</label>`).join('') + (V.length ? '' : '<div class="muted" style="padding:6px">Nada encontrado</div>');
+      $('[data-ok]', pop).disabled = !tmp.size;
+      $('[data-all]', pop).onchange = e => { V.forEach(o => e.target.checked ? tmp.add(o.v) : tmp.delete(o.v)); draw(); };
+      $$('[data-v]', pop).forEach(c => c.onchange = () => { c.checked ? tmp.add(c.dataset.v) : tmp.delete(c.dataset.v); draw(); });
+    };
+    draw();
+    if ($('[data-q]', pop)) { $('[data-q]', pop).oninput = e => { q = e.target.value; draw(); }; $('[data-q]', pop).focus(); }
+    $('[data-x]', pop).onclick = mselClose;
+    $('[data-clr]', pop).onclick = () => { mselClose(); m.onApply([]); };
+    $('[data-ok]', pop).onclick = () => { mselClose(); const out = [...tmp]; m.onApply(out.length === all.length ? [] : out.sort((a, b) => all.indexOf(a) - all.indexOf(b))); };
+    pop.onkeydown = e => { if (e.key === 'Escape') mselClose(); if (e.key === 'Enter') $('[data-ok]', pop).click(); };
+    setTimeout(() => document.addEventListener('mousedown', mselOutside, true), 0);
+  }
+  // Ano(s) × Mês(es) -> lista de meses do filtro
+  function applyYMSel(years, months) {
+    const ys = (years.length ? years : dataYears()).slice().sort();
+    const out = [];
+    for (const y of ys) {
+      if (months.length) months.forEach(m => out.push(y + '-' + m));
+      else { const lim = yearEnd(y).slice(0, 7); for (let i = 1; i <= 12; i++) { const k = y + '-' + pad2(i); if (k <= lim) out.push(k); } }
+    }
+    out.sort();
+    if (!out.length) return;
+    ui.ym = { years: years.slice(), months: months.slice() };
+    ui.f.months = out; ui.f.from = out[0] + '-01'; ui.f.to = monthEnd(out[out.length - 1]);
+    const ym = years.length === 1 && months.length <= 1;
+    ui.preset = ym ? (months.length ? 'month' : 'year') : '';
+  }
+  const asArr = v => Array.isArray(v) ? v : v ? [v] : [];
   function fillFilters() {
     const st = Store.state;
+    ['area', 'lawyer', 'client', 'caseCode'].forEach(k => ui.f[k] = asArr(ui.f[k]));
     const areas = [...new Set([...st.lawyers.filter(l => l.includeInReports !== false).map(l => l.area), ...st.cases.flatMap(c => Engine.caseAreas(c))].filter(a => a && a !== 'A definir'))].sort();
-    const lawyers = st.lawyers.filter(l => l.includeInReports !== false && (!ui.f.area || l.area === ui.f.area)).map(l => l.name).sort();
+    const FA = ui.f.area.filter(a => a !== OFFICE);
+    const lawyers = st.lawyers.filter(l => l.includeInReports !== false && (!FA.length || FA.includes(l.area))).map(l => l.name).sort();
     const clients = new Map();
     st.cases.forEach(c => { if (c.clientName) clients.set(c.clientName, c.clientCode); });
-    const cases = st.cases.filter(c => !ui.f.client || c.clientName === ui.f.client);
-    const opt = (v, t, sel) => `<option value="${esc(v)}"${String(sel) === String(v) ? ' selected' : ''}>${esc(t)}</option>`;
-    $('#fArea').innerHTML = opt('', 'Todas') + areas.map(a => opt(a, a, ui.f.area)).join('');
-    $('#fLawyer').innerHTML = opt('', 'Todos') + lawyers.map(a => opt(a, a, ui.f.lawyer)).join('');
-    $('#fClient').innerHTML = opt('', 'Todos') + [...clients.keys()].sort((a, b) => a.localeCompare(b)).map(a => opt(a, a, ui.f.client)).join('');
-    $('#fCase').innerHTML = opt('', 'Todos') + cases.map(c => opt(c.code, c.code + ' · ' + c.title, ui.f.caseCode)).join('');
+    const cases = st.cases.filter(c => !ui.f.client.length || ui.f.client.includes(c.clientName));
+    const opts = list => list.map(v => ({ v: String(v), t: String(v) }));
+    mselSet('fArea', [...opts(areas), { v: OFFICE, t: OFFICE, sp: 1 }], ui.f.area, 'Todas', v => { ui.f.area = v; refresh(); });
+    mselSet('fLawyer', [...opts(lawyers), { v: OFFICE, t: OFFICE + ' (sem advogado)', sp: 1 }], ui.f.lawyer, 'Todos', v => { ui.f.lawyer = v; refresh(); });
+    mselSet('fClient', opts([...clients.keys()].sort((a, b) => a.localeCompare(b))), ui.f.client, 'Todos', v => { ui.f.client = v; ui.f.caseCode = ui.f.caseCode.filter(k => { const c = st.cases.find(x => String(x.code) === k); return !v.length || (c && v.includes(c.clientName)); }); refresh(); });
+    mselSet('fCase', cases.map(c => ({ v: String(c.code), t: c.code + ' · ' + c.title })), ui.f.caseCode, 'Todos', v => { ui.f.caseCode = v; refresh(); });
     $('#fFrom').value = ui.f.from; $('#fTo').value = ui.f.to;
     $$('#presets button').forEach(b => b.classList.toggle('on', b.dataset.p === ui.preset));
-    const ym = rangeYM(ui.f.from, ui.f.to), h = ymSelectHTML('fYear', 'fMonth', ym);
-    $('#fYear').innerHTML = h.years; $('#fMonth').innerHTML = h.months;
+    // ano/mês: seleção múltipla; quando o período veio de datas livres, mostra o ano/mês correspondente (ou —)
+    let ysel = [], msel = [], free = false;
+    if (ui.ym) { ysel = ui.ym.years; msel = ui.ym.months; }
+    else { const ym = rangeYM(ui.f.from, ui.f.to); if (ym.y) { ysel = [ym.y]; msel = ym.m ? [ym.m] : []; } else free = true; }
+    const ys = dataYears(); ysel.forEach(y => { if (!ys.includes(y)) ys.unshift(y); });
+    const ymApply = (y, m) => { applyYMSel(y, m); refresh(); };
+    mselSet('fYear', ys.map(y => ({ v: y, t: y })), ysel, 'Todos', v => ymApply(v, free ? [] : msel), free ? '—' : null);
+    mselSet('fMonth', MONTH_NAMES.map((n, i) => ({ v: pad2(i + 1), t: n })), msel, 'Ano inteiro', v => ymApply(free ? [todayYM().slice(0, 4)] : ysel, v), free ? '—' : null);
   }
   function bindFilters() {
     $$('#presets button').forEach(b => b.onclick = () => { applyPreset(b.dataset.p); refresh(); });
-    $('#fYear').onchange = e => { const cur = rangeYM(ui.f.from, ui.f.to); setYM(e.target.value, cur.m || $('#fMonth').value); refresh(); };
-    $('#fMonth').onchange = e => { const y = $('#fYear').value || todayYM().slice(0, 4); setYM(y, e.target.value); refresh(); };
-    $('#fFrom').onchange = e => { ui.f.from = e.target.value; ui.preset = ''; refresh(); };
-    $('#fTo').onchange = e => { ui.f.to = e.target.value; ui.preset = ''; refresh(); };
-    $('#fArea').onchange = e => { ui.f.area = e.target.value; ui.f.lawyer = ''; refresh(); };
-    $('#fLawyer').onchange = e => { ui.f.lawyer = e.target.value; refresh(); };
-    $('#fClient').onchange = e => { ui.f.client = e.target.value; ui.f.caseCode = ''; refresh(); };
-    $('#fCase').onchange = e => { ui.f.caseCode = e.target.value; refresh(); };
-    $('#fClear').onclick = () => { Object.assign(ui.f, { area: '', lawyer: '', client: '', caseCode: '' }); ui.caseChip = 'all'; ui.caseSearch = ''; defaultPeriod(); refresh(); };
+    ['fYear', 'fMonth', 'fArea', 'fLawyer', 'fClient', 'fCase'].forEach(id => $('#' + id).onclick = () => mselOpen(id));
+    $('#fFrom').onchange = e => { ui.f.from = e.target.value; ui.f.months = null; ui.ym = null; ui.preset = ''; refresh(); };
+    $('#fTo').onchange = e => { ui.f.to = e.target.value; ui.f.months = null; ui.ym = null; ui.preset = ''; refresh(); };
+    $('#fClear').onclick = () => { Object.assign(ui.f, { area: [], lawyer: [], client: [], caseCode: [] }); ui.caseChip = 'all'; ui.caseSearch = ''; defaultPeriod(); refresh(); };
   }
   function setTheme(t) {
     document.documentElement.dataset.theme = t; ls.set(THEME_KEY, t);
@@ -297,8 +361,11 @@
   function render() {
     const v = VIEWS.find(x => x.id === ui.view);
     $('#title').textContent = v.name;
-    const R = ui.R, act = [ui.f.area, ui.f.lawyer, ui.f.client, ui.f.caseCode && ('Caso ' + ui.f.caseCode)].filter(Boolean);
-    $('#subtitle').textContent = `${dmy(R.period.from)} a ${dmy(R.period.to)} · ${R.kpis.businessDays} dias úteis` + (act.length ? ' · ' + act.join(' · ') : '');
+    const R = ui.R, sum = (lab, a) => { a = asArr(a); return !a.length ? '' : a.length <= 2 ? a.join(', ') : `${lab}: ${a.length} selecionados`; };
+    const act = [sum('Áreas', ui.f.area), sum('Advogados', ui.f.lawyer), sum('Clientes', ui.f.client), asArr(ui.f.caseCode).length ? (asArr(ui.f.caseCode).length <= 2 ? 'Caso ' + asArr(ui.f.caseCode).join(', ') : `Casos: ${asArr(ui.f.caseCode).length} selecionados`) : ''].filter(Boolean);
+    const ms = R.period.months.slice().sort(), contig = ms.every((m, i) => !i || nextYM(ms[i - 1]) === m);
+    const per = !contig && ms.length ? ms.map(mlabel).join(', ') : `${dmy(R.period.from)} a ${dmy(R.period.to)}`;
+    $('#subtitle').textContent = `${per} · ${R.kpis.businessDays} dias úteis` + (act.length ? ' · ' + act.join(' · ') : '');
     $('#filters').style.display = ['consolidation', 'data', 'settings', 'users'].includes(ui.view) ? 'none' : '';
     if (['consolidation', 'data', 'settings', 'users'].includes(ui.view)) $('#subtitle').textContent = '';
     const stg = Store.state.staging;
@@ -339,7 +406,7 @@
       </div>
       <div class="grid g2">
         ${card('cAreaFin', 'Receita × custo por área', '', `${legend([['var(--c-rev)', 'Receita'], ['var(--c-cost)', 'Custo']])}<div class="chart" id="chArea" style="margin-top:10px"></div>`)}
-        ${card('cMargin', 'Margem por advogado', 'receita rateada − custo fixo', '<div class="chart" id="chMargin"></div>')}
+        ${card('cMargin', 'Margem por advogado', 'receita rateada − custo fixo · inclui a Receita Escritório', '<div class="chart" id="chMargin"></div>')}
       </div>
       <div class="grid g2">
         ${card('cDaily', 'Lançamentos por dia', '', `${legend([['var(--c-client)', 'Clientes'], ['var(--c-adm)', 'ADM']])}<div class="chart" id="chDaily" style="margin-top:10px"></div>`)}
@@ -361,7 +428,8 @@
     Charts.donut($('#chMix'), [{ label: 'Horas clientes', value: R.kpis.clientHours, color: 'var(--c-client)' }, { label: 'Horas ADM (internas)', value: R.kpis.admHours, color: 'var(--c-adm)' }], { fmt: hrs, center: hnum(R.kpis.totalHours), centerSub: 'horas', size: 150 });
     Charts.donut($('#chAreaH'), R.areas.filter(a => !a.office).map(a => ({ label: a.area, value: a.totalHours, color: areaColor(a.area) })), { fmt: hrs, center: R.areas.filter(a => !a.office).length, centerSub: 'áreas', size: 150 });
     Charts.grouped($('#chArea'), R.areas, { label: 'area', series: [{ key: 'revenue', color: 'var(--c-rev)' }, { key: 'cost', color: 'var(--c-cost)' }], fmt: brlK, tip: a => `<b>${esc(a.area)}</b>Receita: ${brl(a.revenue)}<br>Custo: ${brl(a.cost)}<br>Margem: ${brl(a.margin)} (${pct(a.marginPct)})` });
-    Charts.diverging($('#chMargin'), [...L].sort((a, b) => b.margin - a.margin), { label: 'name', value: 'margin', fmt: brlK, tip: r => `<b>${esc(r.name)}</b>Receita: ${brl(r.revenue)}<br>Custo: ${brl(r.cost)}<br>Margem: ${brl(r.margin)} (${pct(r.marginPct)})`, onClick: r => openLawyer(r.name) });
+    const LM = [...L].concat(k.officeRevenue ? [{ name: OFFICE, revenue: k.officeRevenue, cost: 0, margin: k.officeRevenue, marginPct: 1, office: true }] : []);
+    Charts.diverging($('#chMargin'), LM.sort((a, b) => b.margin - a.margin), { label: 'name', value: 'margin', fmt: brlK, tip: r => `<b>${esc(r.name)}</b>${r.office ? 'Recebimentos sem advogado<br>' : ''}Receita: ${brl(r.revenue)}<br>Custo: ${brl(r.cost)}<br>Margem: ${brl(r.margin)} (${pct(r.marginPct)})`, onClick: r => r.office ? go('finance') : openLawyer(r.name) });
     Charts.columns($('#chDaily'), R.daily, { x: 'date', series: [{ key: 'client', color: 'var(--c-client)' }, { key: 'adm', color: 'var(--c-adm)' }], fmt: v => nf(0).format(v) + 'h', xfmt: d => d.slice(8, 10) + '/' + d.slice(5, 7), tip: d => `<b>${dmy(d.date)}</b>Clientes: ${hrs(d.client)}<br>ADM: ${hrs(d.adm)}` });
   }
   function topClientsTable(rows) {
@@ -536,7 +604,7 @@
       <div class="df"><button class="btn" id="cliFilter">Filtrar o sistema por este cliente</button><div class="spacer"></div><button class="btn" data-close>Fechar</button></div>`, d => {
       d.style.width = 'min(980px,100vw)';
       $$('#cliCases tr[data-code]', d).forEach(tr => tr.onclick = () => openCase(tr.dataset.code));
-      $('#cliFilter', d).onclick = () => { ui.f.client = name; ui.f.caseCode = ''; closeDrawer(); go('overview'); };
+      $('#cliFilter', d).onclick = () => { ui.f.client = [name]; ui.f.caseCode = []; closeDrawer(); go('overview'); };
     });
   }
 
@@ -600,7 +668,7 @@
     let splitOn = !!(c.split && Object.keys(c.split).length);
     let split = Object.assign({}, c.split || {});
     const months = [...new Set(entries.map(e => e.date.slice(0, 7)))];
-    const recRow = (r, i) => `<div class="rec" data-i="${i}"><input class="inp" type="month" data-f="competence" value="${esc(r.competence)}" title="Competência (mês das horas)"><input class="inp" type="date" data-f="paidOn" value="${esc(r.paidOn || '')}" title="Data do pagamento"><input class="inp" type="number" step="0.01" min="0" data-f="amount" value="${r.amount}" placeholder="Valor R$"><input class="inp" data-f="note" value="${esc(r.note || '')}" placeholder="Observação"><button class="btn ghost icon-btn danger" data-del="${i}" title="Remover">${svgIcon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')}</button></div>`;
+    const recRow = (r, i) => `<div class="rec" data-i="${i}"><input class="inp" type="month" data-f="competence" value="${esc(r.competence)}" title="Competência (mês das horas)"><input class="inp" type="date" data-f="paidOn" value="${esc(r.paidOn || '')}" title="Data do pagamento"><input class="inp" type="number" step="0.01" min="0" data-f="amount" value="${r.amount}" placeholder="Valor R$"><input class="inp" data-f="note" value="${esc(r.note || '')}" placeholder="Observação"><label class="recoff" title="Receita Escritório: este pagamento não vai para nenhum advogado"><input type="checkbox" data-f="office" ${r.office ? 'checked' : ''}> Escritório</label><button class="btn ghost icon-btn danger" data-del="${i}" title="Remover">${svgIcon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')}</button></div>`;
     const splitRows = () => {
       const names = [...new Set([...Object.keys(hoursAll), ...Object.keys(split)])];
       const tot = Object.values(split).reduce((a, b) => a + (+b || 0), 0);
@@ -618,7 +686,7 @@
           <div class="fld"><label>Tipo de horas</label><div class="toggle" id="cType"><button type="button" data-t="CLIENTE" class="${c.hourType !== 'ADM' ? 'on' : ''}">Horas de clientes</button><button type="button" data-t="ADM" class="${c.hourType === 'ADM' ? 'on' : ''}">Horas ADM</button></div></div>
         </div></div>
         <div class="sec"><h4>Valores recebidos</h4>
-          <div class="rec" style="font-size:11.5px;color:var(--text-3);margin-bottom:4px"><span>Competência</span><span>Pago em</span><span>Valor (R$)</span><span>Observação</span><span></span></div>
+          <div class="rec" style="font-size:11.5px;color:var(--text-3);margin-bottom:4px"><span>Competência</span><span>Pago em</span><span>Valor (R$)</span><span>Observação</span><span>Sem advogado</span><span></span></div>
           <div id="recs">${receipts.map(recRow).join('')}</div>
           <button class="btn" id="addRec" type="button">+ Adicionar recebimento</button>
           <div class="note" style="margin-top:10px">A <b>competência</b> é o mês das horas a que o pagamento se refere (ex.: pago em maio pelas horas de abril). O valor é rateado entre os advogados pelas horas lançadas no caso naquele mês.</div>
@@ -634,7 +702,7 @@
       <div class="df"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="saveCase">Salvar caso</button></div>`, d => {
       const drawAreas = () => { $('#cAreaBox', d).innerHTML = areaPicker('drawer', caseAreasLocal); bindAreaPicker(d, 'drawer', () => caseAreasLocal, list => { caseAreasLocal = list; drawAreas(); }); };
       drawAreas();
-      const readRecs = () => { $$('.rec[data-i]', d).forEach(row => { const r = receipts[+row.dataset.i]; $$('[data-f]', row).forEach(inp => r[inp.dataset.f] = inp.dataset.f === 'amount' ? parseFloat(inp.value) || 0 : inp.value); }); };
+      const readRecs = () => { $$('.rec[data-i]', d).forEach(row => { const r = receipts[+row.dataset.i]; $$('[data-f]', row).forEach(inp => { if (inp.dataset.f === 'office') { if (inp.checked) r.office = true; else delete r.office; } else r[inp.dataset.f] = inp.dataset.f === 'amount' ? parseFloat(inp.value) || 0 : inp.value; }); }); };
       const drawRecs = () => { $('#recs', d).innerHTML = receipts.map(recRow).join(''); $$('[data-del]', d).forEach(b => b.onclick = () => { readRecs(); receipts.splice(+b.dataset.del, 1); drawRecs(); }); };
       drawRecs();
       $('#addRec', d).onclick = () => { readRecs(); receipts.push({ id: 'r' + Date.now(), competence: months[months.length - 1] || (ui.f.from || '').slice(0, 7), paidOn: '', amount: 0, note: '' }); drawRecs(); };
@@ -833,7 +901,7 @@
         const comp = st.competence;
         await Store.applyStaging();
         ui.preset = 'month'; ui.f.from = comp + '-01'; ui.f.to = monthEnd(comp);
-        Object.assign(ui.f, { area: '', lawyer: '', client: '', caseCode: '' });
+        Object.assign(ui.f, { area: [], lawyer: [], client: [], caseCode: [], months: null }); ui.ym = null;
         toast((st.reopenOf ? 'Consolidação revisada e recalculada · ' : 'Sistema atualizado com a consolidação de ') + mlabel(comp));
         renderNav(); go('overview');
       } catch (e) { toast('Erro ao calcular: ' + e.message); b.disabled = false; b.textContent = calcLbl; }
@@ -1577,7 +1645,7 @@
         Object.entries(l.daysOverride).forEach(([m, v]) => { if (!months.includes(m)) out.daysOverride[m] = v; });
         $$('[data-cost]', d).forEach(i => { if (i.value !== '') out.costByMonth[i.dataset.cost] = parseFloat(i.value) || 0; });
         $$('[data-days]', d).forEach(i => { if (i.value !== '') out.daysOverride[i.dataset.days] = parseFloat(i.value) || 0; });
-        try { await Store.saveLawyer(out, isNew ? null : name); closeDrawer(); toast('Advogado salvo'); if (ui.f.lawyer === name) ui.f.lawyer = nn; refresh(); } catch (e) { toast('Erro ao salvar: ' + e.message); }
+        try { await Store.saveLawyer(out, isNew ? null : name); closeDrawer(); toast('Advogado salvo'); ui.f.lawyer = asArr(ui.f.lawyer).map(x => x === name ? nn : x); refresh(); } catch (e) { toast('Erro ao salvar: ' + e.message); }
       };
     });
   }
