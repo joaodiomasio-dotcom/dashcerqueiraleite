@@ -444,13 +444,13 @@
     const best = Object.entries(t).sort((a, b) => b[1] - a[1])[0];
     return best ? best[0] : 'A definir';
   }
-  function stageImport(state, incoming, fileName, importedAt) {
+  function stageImport(state, incoming, fileName, importedAt, forceCompetence) {
     const S = state.settings || {}, adm = new Set((S.admClients || []).map(String));
     const existingIds = new Set(state.entries.map(e => e.id));
     const dates = incoming.map(e => e.date).sort();
     const mcount = {};
     incoming.forEach(e => { const m = e.date.slice(0, 7); mcount[m] = (mcount[m] || 0) + 1; });
-    const competence = Object.entries(mcount).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0][0];
+    const competence = forceCompetence || Object.entries(mcount).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0][0];
     const byCase = new Map();
     for (const e of incoming) { const k = String(e.caseCode); if (!byCase.has(k)) byCase.set(k, []); byCase.get(k).push(e); }
     const cases = {};
@@ -522,6 +522,10 @@
   function applyStaging(state, appliedAt) {
     const st = state.staging;
     if (!st) throw new Error('Não há importação pendente.');
+    // guarda a consolidação como foi preparada, para poder reabrir e revisar depois
+    const snap = JSON.parse(JSON.stringify(st)); delete snap.reopenOf; delete snap.reopenedAt;
+    // revisão de uma consolidação já calculada: desfaz o cálculo anterior antes de aplicar o novo
+    if (st.reopenOf) { revertConsolidation(state, st.reopenOf); st.id = st.reopenOf; snap.id = st.id; }
     // linhas marcadas como "Considerar no dashboard: NÃO" não sobem para o sistema
     const skipped = Object.values(st.cases).filter(d => d.include === false);
     const skip = new Set(skipped.map(d => String(d.code)));
@@ -569,8 +573,60 @@
     state.importHistory = state.importHistory || [];
     state.importHistory.unshift({ id: st.id, fileName: st.fileName, importedAt: st.importedAt, appliedAt: appliedAt || new Date().toISOString(),
       from: st.from, to: st.to, competence: st.competence, rows: st.entries.length, added: st.summary.added, updated: st.summary.updated, cases: Object.keys(st.cases).length, skipped: skipped.length });
+    state.consolidations = state.consolidations || {};
+    state.consolidations[st.id] = snap;
     state.staging = null;
     return state;
+  }
+  // remove do sistema o que uma consolidação calculada gravou (lançamentos, recebimentos da competência e histórico)
+  function revertConsolidation(state, id) {
+    const h = (state.importHistory || []).find(x => x.id === id), snap = (state.consolidations || {})[id];
+    const codes = new Set(state.entries.filter(e => e.importId === id).map(e => String(e.caseCode)));
+    if (snap) Object.values(snap.cases || {}).forEach(d => { if (d.include !== false) codes.add(String(d.code)); });
+    state.entries = state.entries.filter(e => e.importId !== id);
+    const comp = h ? h.competence : snap && snap.competence;
+    if (comp) state.cases.forEach(c => { if (codes.has(String(c.code))) c.receipts = (c.receipts || []).filter(r => r.competence !== comp); });
+    state.importHistory = (state.importHistory || []).filter(x => x.id !== id);
+  }
+  // reabre uma consolidação já calculada para editar e revisar. O sistema só muda ao recalcular.
+  function reopenConsolidation(state, id, reopenedAt) {
+    if (state.staging) throw new Error('Já existe uma consolidação em andamento. Calcule ou descarte antes de reabrir outra.');
+    const h = (state.importHistory || []).find(x => x.id === id);
+    if (!h) throw new Error('Consolidação não encontrada.');
+    const snap = (state.consolidations || {})[id];
+    const others = state.entries.filter(e => e.importId !== id);
+    let st;
+    if (snap) st = JSON.parse(JSON.stringify(snap));
+    else { // consolidações calculadas antes desta versão: reconstrói a partir do que foi gravado
+      const batch = state.entries.filter(e => e.importId === id);
+      const sheet = batch.filter(e => !e.manual).map(e => { const x = Object.assign({}, e); delete x.importId; return x; });
+      if (!sheet.length) throw new Error('Esta consolidação não tem lançamentos da planilha para revisar.');
+      st = stageImport(Object.assign({}, state, { entries: others, staging: null }), sheet, h.fileName, h.importedAt, h.competence);
+      const kw = ((state.settings || {}).excludeKeyword || '').toLowerCase();
+      for (const a of batch.filter(e => e.manual)) {
+        const d = st.cases[String(a.caseCode)]; if (!d) continue;
+        const base = sheet.filter(e => String(e.caseCode) === String(a.caseCode) && e.lawyer === a.lawyer && !(kw && (e.note || '').toLowerCase().includes(kw))).reduce((x, e) => x + e.hours, 0);
+        d.hours = d.hours || {}; d.hours[a.lawyer] = Math.round(((d.hours[a.lawyer] != null ? +d.hours[a.lawyer] : base) + a.hours) * 1e6) / 1e6;
+      }
+    }
+    st.id = id;
+    // traz as alterações feitas depois do cálculo (área, tipo de horas, recebimentos editados em Casos)
+    for (const d of Object.values(st.cases)) {
+      const c = state.cases.find(x => String(x.code) === String(d.code)); if (!c) continue;
+      const ar = caseAreas(c);
+      d.areas = ar; d.area = ar[0] || 'A definir'; d.hourType = c.hourType === 'ADM' ? 'ADM' : 'CLIENTE';
+      d.lawyerAreas = Object.assign({}, c.lawyerAreas || {}); d.title = c.title || d.title; d.isNew = false; d.areaSuggested = false;
+      if (d.include !== false) {
+        const rs = (c.receipts || []).filter(r => r.competence === st.competence), sp = rs.find(r => r.split && Object.keys(r.split).length);
+        d.receipts = rs.map(r => Object.assign({}, r)); d.split = sp ? Object.assign({}, sp.split) : null;
+      }
+    }
+    const ex = new Set(others.map(e => e.id)), lw = new Set(state.lawyers.map(l => l.name));
+    st.summary = { rows: st.entries.length, added: st.entries.filter(e => !ex.has(e.id)).length, updated: st.entries.filter(e => ex.has(e.id)).length,
+      newLawyers: [...new Set(st.entries.map(e => e.lawyer).filter(n => !lw.has(n)))], newCases: Object.values(st.cases).filter(c => c.isNew).map(c => c.code) };
+    st.reopenOf = id; st.reopenedAt = reopenedAt || new Date().toISOString(); st.appliedAt = h.appliedAt;
+    state.staging = st;
+    return st;
   }
 
 
@@ -625,11 +681,13 @@
     state.entries = state.entries.filter(e => !del.has(e.id));
     if (removeReceipts) state.cases.forEach(c => { c.receipts = (c.receipts || []).filter(r => !months.has(r.competence)); });
     if (scope.importId) state.importHistory = (state.importHistory || []).filter(h => h.id !== scope.importId);
-    if (scope.all) { state.cases = []; state.importHistory = []; state.staging = null; }
+    if (scope.importId && state.consolidations) delete state.consolidations[scope.importId];
+    if (scope.all) { state.cases = []; state.importHistory = []; state.staging = null; state.consolidations = {}; }
     else {
       // histórico: remove lotes que ficaram sem lançamentos
       const alive = new Set(state.entries.map(batchKey));
       state.importHistory = (state.importHistory || []).filter(h => alive.has(h.id));
+      if (state.consolidations) { const keep = new Set(state.importHistory.map(h => h.id)); Object.keys(state.consolidations).forEach(k => { if (!keep.has(k)) delete state.consolidations[k]; }); }
     }
     return prev;
   }
@@ -694,6 +752,6 @@
     return { daily: lawyerDaily(l, m), autoDays: auto.days, autoHours: auto.potential, days: ov != null ? ov : auto.days, hours: cur.potential, override: ov };
   }
 
-  const api = { applyCostItems, normalizeHoursRule, ensureCalendar, useCalendar, calendarMonth, lawyerMonth, lawyerPotential, nationalHolidays, caseAreas, removeStagingCases, stagingLines, importBatches, batchEntries, deletePreview, deleteData, stageImport, applyStaging, compute, entriesFromGrid, mergeEntries, businessDays, holidays, monthsIn, lawyerCost, lawyerDays, parseDate, parseHours };
+  const api = { applyCostItems, normalizeHoursRule, ensureCalendar, useCalendar, calendarMonth, lawyerMonth, lawyerPotential, nationalHolidays, caseAreas, removeStagingCases, stagingLines, importBatches, batchEntries, deletePreview, deleteData, stageImport, applyStaging, reopenConsolidation, revertConsolidation, compute, entriesFromGrid, mergeEntries, businessDays, holidays, monthsIn, lawyerCost, lawyerDays, parseDate, parseHours };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -184,6 +184,11 @@ export function createApi({ store, env = process.env }) {
       }
       if (route === '/staging/apply' && m === 'POST') { if (!st.staging) return fail(400, 'Não há importação pendente.'); Engine.applyStaging(st); return done(); }
       if (route === '/staging' && m === 'DELETE') { st.staging = null; return done(); }
+      if (route === '/staging/reopen' && m === 'POST') {
+        const d = await body();
+        try { Engine.reopenConsolidation(st, String(d.id || '')); } catch (e) { return fail(400, e.message); }
+        return done();
+      }
       if (route === '/data/delete' && m === 'POST') {
         const d = await body();
         if (!d.all && !d.importId && !(d.from && d.to)) return fail(400, 'Informe a planilha (importId), o período (from/to) ou all=true.');
