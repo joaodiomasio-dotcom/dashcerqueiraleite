@@ -12,6 +12,7 @@
   const monthKey = s => s.slice(0, 7);
   const monthStart = m => m + '-01';
   const monthEnd = m => { const [y, mo] = m.split('-').map(Number); return iso(new Date(Date.UTC(y, mo, 0))); };
+  const nextMonth = m => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? (y + 1) + '-01' : y + '-' + String(mo + 1).padStart(2, '0'); };
   const maxS = (a, b) => (a > b ? a : b);
   const minS = (a, b) => (a < b ? a : b);
 
@@ -141,7 +142,11 @@
   const OFFICE = 'Receita Escritório';
   function compute(state, f) {
     useCalendar(state);
-    f = Object.assign({ from: null, to: null, lawyer: '', client: '', caseCode: '', area: '' }, f || {});
+    f = Object.assign({ from: null, to: null, lawyer: '', client: '', caseCode: '', area: '', months: null }, f || {});
+    // filtros de seleção múltipla (como no Excel): aceitam um valor ou uma lista
+    const arr = v => v == null || v === '' ? [] : (Array.isArray(v) ? v : [v]).map(String).filter(x => x !== '');
+    const FL = arr(f.lawyer), FA = arr(f.area), FC = arr(f.client), FK = arr(f.caseCode);
+    const FM = arr(f.months).filter(m => /^\d{4}-\d{2}$/.test(m)).sort();
     const S = state.settings || {};
     const kw = (S.excludeKeyword || '').toLowerCase();
     const lawyersByName = new Map(state.lawyers.map(l => [l.name, l]));
@@ -150,11 +155,19 @@
     const areaOf = name => (lawyersByName.get(name) || {}).area || 'Sem área';
     // área do advogado NAQUELE caso (definida na consolidação); senão, a área de cadastro do advogado
     const effArea = (code, name) => { const c = casesByCode.get(String(code)); return (c && c.lawyerAreas && c.lawyerAreas[name]) || areaOf(name); };
+    const clientOk = c0 => !FC.length || FC.includes(String(c0.clientCode)) || FC.includes(c0.clientName);
 
     const valid = state.entries.filter(e => !(kw && (e.note || '').toLowerCase().includes(kw)) && inReports(e.lawyer));
     const dates = valid.map(e => e.date).sort();
-    const from = f.from || dates[0] || iso(new Date()), to = f.to || dates[dates.length - 1] || from;
-    const months = new Set(monthsIn(from, to));
+    let from = f.from || dates[0] || iso(new Date()), to = f.to || dates[dates.length - 1] || from;
+    // meses escolhidos (podem ser alternados, ex.: jan e mar): o período vai do primeiro ao último e só esses meses contam
+    if (FM.length) { from = FM[0] + '-01'; to = monthEnd(FM[FM.length - 1]); }
+    const months = new Set(FM.length ? FM : monthsIn(from, to));
+    // trechos contínuos de meses (custo, potencial e dias úteis somados por trecho)
+    const segs = [];
+    if (FM.length) { for (const m of FM) { const last = segs[segs.length - 1]; if (last && nextMonth(last.m) === m) { last.to = monthEnd(m); last.m = m; } else segs.push({ from: m + '-01', to: monthEnd(m), m }); } }
+    else segs.push({ from, to });
+    const inMonths = d => !FM.length || months.has(monthKey(d));
 
     // custo/hora por advogado e mês = custo do mês / horas lançadas no mês (custeio por absorção)
     const hoursLM = new Map();
@@ -176,13 +189,13 @@
     const clientOf = e => { const c = casesByCode.get(String(e.caseCode)); return c ? { code: c.clientCode, name: c.clientName } : { code: e.clientCode, name: e.clientName }; };
     const matchCaseEntry = e => {
       const cl = clientOf(e);
-      return (!f.lawyer || e.lawyer === f.lawyer) &&
-        (!f.client || String(cl.code) === String(f.client) || cl.name === f.client) &&
-        (!f.caseCode || String(e.caseCode) === String(f.caseCode));
+      return (!FL.length || FL.includes(e.lawyer)) &&
+        (!FC.length || FC.includes(String(cl.code)) || FC.includes(cl.name)) &&
+        (!FK.length || FK.includes(String(e.caseCode)));
     };
-    const matchEntry = e => matchCaseEntry(e) && (!f.area || effArea(e.caseCode, e.lawyer) === f.area);
+    const matchEntry = e => matchCaseEntry(e) && (!FA.length || FA.includes(effArea(e.caseCode, e.lawyer)));
 
-    const inRange = valid.filter(e => e.date >= from && e.date <= to);
+    const inRange = valid.filter(e => e.date >= from && e.date <= to && inMonths(e.date));
     const fe = inRange.filter(matchEntry);       // visão por advogado: área = área do advogado
     const feCase = inRange.filter(matchCaseEntry); // visão por caso: área = área do caso
 
@@ -220,35 +233,44 @@
     }
     const matchAllocCase = a => {
       const c = casesByCode.get(String(a.caseCode)) || {};
-      return (!f.lawyer || a.lawyer === f.lawyer) &&
-        (!f.caseCode || String(a.caseCode) === String(f.caseCode)) &&
-        (!f.client || String(c.clientCode) === String(f.client) || c.clientName === f.client);
+      return (!FL.length || FL.includes(a.lawyer)) &&
+        (!FK.length || FK.includes(String(a.caseCode))) && clientOk(c);
     };
     const faCase = alloc.filter(matchAllocCase);
-    const fa = faCase.filter(a => !f.area || effArea(a.caseCode, a.lawyer) === f.area);
+    const fa = faCase.filter(a => !FA.length || FA.includes(effArea(a.caseCode, a.lawyer)));
+    // Receita Escritório (sem advogado) que passa nos filtros: advogado vazio ou "Receita Escritório";
+    // área vazia, "Receita Escritório" ou uma das áreas do caso
+    const officeIn = u => {
+      const c0 = casesByCode.get(String(u.caseCode)) || {};
+      return (!FL.length || FL.includes(OFFICE)) && (!FK.length || FK.includes(String(u.caseCode))) && clientOk(c0) &&
+        (!FA.length || FA.includes(OFFICE) || caseAreas(c0).some(a => FA.includes(a)));
+    };
+    const unalloc = unallocated.filter(officeIn);
+    const caseOffice = new Map(); unalloc.forEach(u => caseOffice.set(String(u.caseCode), (caseOffice.get(String(u.caseCode)) || 0) + u.amount));
     const paidCases = new Set([...caseRevenue.keys()]);
 
     // ---------- Advogados ----------
-    const narrowed = !!(f.client || f.caseCode);
+    const narrowed = !!(FC.length || FK.length);
     const lawyerRows = [];
     for (const l of state.lawyers) {
       if (l.includeInReports === false) continue;
-      if (f.lawyer && l.name !== f.lawyer) continue;
+      if (FL.length && !FL.includes(l.name)) continue;
       const mine = fe.filter(e => e.lawyer === l.name);
-      const guest = !!(f.area && l.area !== f.area); // advogado de outra área atuando nesta área em algum caso
+      const guest = !!(FA.length && !FA.includes(l.area)); // advogado de outra área atuando nas áreas filtradas em algum caso
       if (guest && !mine.length && !fa.some(a => a.lawyer === l.name)) continue;
-      if (!lawyerActive(l, from, to) && !mine.length) continue;
+      if (!segs.some(g => lawyerActive(l, g.from, g.to)) && !mine.length) continue;
       if (narrowed && !mine.length) continue;
       let ch = 0, ah = 0, rh = 0;
       for (const e of mine) {
         if (caseType(e.caseCode) === 'ADM') ah += e.hours; else { ch += e.hours; if (paidCases.has(String(e.caseCode))) rh += e.hours; }
       }
-      const lp = guest ? { days: 0, potential: 0 } : lawyerPotential(l, from, to), days = lp.days, potential = lp.potential;
+      const lp = guest ? { days: 0, potential: 0 } : segs.reduce((acc, g) => { const x = lawyerPotential(l, g.from, g.to); return { days: acc.days + x.days, potential: acc.potential + x.potential }; }, { days: 0, potential: 0 }), days = lp.days, potential = lp.potential;
       const revenue = fa.filter(a => a.lawyer === l.name).reduce((s, a) => s + a.amount, 0);
-      const cost = narrowed || guest ? mine.reduce((s, e) => s + e.hours * hourly(l.name, monthKey(e.date)), 0) : lawyerCost(l, from, to);
+      const cost = narrowed || guest ? mine.reduce((s, e) => s + e.hours * hourly(l.name, monthKey(e.date)), 0) : segs.reduce((s, g) => s + lawyerCost(l, g.from, g.to), 0);
       const total = ch + ah;
+      const gArea = guest ? (FA.find(a => mine.some(e => effArea(e.caseCode, e.lawyer) === a) || fa.some(x => x.lawyer === l.name && effArea(x.caseCode, x.lawyer) === a)) || FA[0]) : l.area;
       lawyerRows.push({
-        name: l.name, area: guest ? f.area : l.area, homeArea: l.area, dailyHours: lawyerDaily(l, monthKey(to)), days: round2(days), potential: round2(potential),
+        name: l.name, area: gArea, homeArea: l.area, dailyHours: lawyerDaily(l, monthKey(to)), days: round2(days), potential: round2(potential),
         clientHours: ch, admHours: ah, totalHours: total, utilization: ratio(total, potential),
         receivedHours: rh, receivedUtilization: ratio(rh, total), admShare: ratio(ah, total),
         revenue, cost, margin: revenue - cost, costPct: ratio(cost, revenue), marginPct: ratio(revenue - cost, revenue),
@@ -266,11 +288,11 @@
     for (const r of lawyerRows) { const a = A(r.area); a.cost += r.cost; a.potential += r.potential; a.lawyers++; }
     for (const e of fe) {
       if (!inRows.has(e.lawyer)) continue;
-      const a = A(f.area || effArea(e.caseCode, e.lawyer));
+      const a = A(effArea(e.caseCode, e.lawyer));
       if (caseType(e.caseCode) === 'ADM') a.admHours += e.hours; else { a.clientHours += e.hours; if (paidCases.has(String(e.caseCode))) a.receivedHours += e.hours; }
       a.totalHours += e.hours;
     }
-    for (const x of fa) { if (inRows.has(x.lawyer)) A(f.area || effArea(x.caseCode, x.lawyer)).revenue += x.amount; }
+    for (const x of fa) { if (inRows.has(x.lawyer)) A(effArea(x.caseCode, x.lawyer)).revenue += x.amount; }
     const areaRows = [...areas.values()].map(a => Object.assign(a, {
       margin: a.revenue - a.cost, costPct: ratio(a.cost, a.revenue), marginPct: ratio(a.revenue - a.cost, a.revenue), utilization: ratio(a.totalHours, a.potential)
     }));
@@ -293,19 +315,19 @@
       c.lawyers[e.lawyer] = (c.lawyers[e.lawyer] || 0) + e.hours;
       if (!c.lastDate || e.date > c.lastDate) c.lastDate = e.date;
     }
-    const lawyerFilterOn = !!(f.lawyer || f.area);
+    const lawyerFilterOn = !!(FL.length || FA.length);
     for (const a of faCase) { const c = getCase(a.caseCode); c.allocated += a.amount; }
     for (const [code, amt] of caseRevenue) {
       const c0 = casesByCode.get(code) || {};
-      const ok = (!f.caseCode || code === String(f.caseCode)) && (!f.client || String(c0.clientCode) === String(f.client) || c0.clientName === f.client);
+      const ok = (!FK.length || FK.includes(code)) && clientOk(c0);
       if (!ok) continue;
-      if (f.lawyer) { if (caseAgg.has(code)) caseAgg.get(code).revenue = caseAgg.get(code).allocated; }
+      if (FL.length) { const off = caseOffice.get(code) || 0; if (caseAgg.has(code) || off) { const c = getCase(code); c.revenue = c.allocated + off; } }
       else getCase(code).revenue = amt;
     }
     const caseRows = [...caseAgg.values()].map(c => Object.assign(c, {
       margin: c.revenue - c.cost, marginPct: ratio(c.revenue - c.cost, c.revenue), costPct: ratio(c.cost, c.revenue),
       lawyerCount: Object.keys(c.lawyers).length, revenuePerHour: ratio(c.revenue, c.hours)
-    })).filter(c => !f.area || c.areas.includes(f.area)).sort((a, b) => b.revenue - a.revenue || b.hours - a.hours);
+    })).filter(c => !FA.length || c.areas.some(a => FA.includes(a)) || (FA.includes(OFFICE) && caseOffice.has(String(c.code)))).sort((a, b) => b.revenue - a.revenue || b.hours - a.hours);
 
     // ---------- Clientes ----------
     const clients = new Map();
@@ -329,11 +351,6 @@
     // ---------- Totais ----------
     const sum = (arr, k) => arr.reduce((s, x) => s + (x[k] || 0), 0);
     // Receita Escritório: entra no faturamento do mês, do caso e do cliente, mas em nenhum advogado
-    const unalloc = f.lawyer ? [] : unallocated.filter(u => {
-      const c0 = casesByCode.get(String(u.caseCode)) || {};
-      return (!f.caseCode || String(u.caseCode) === String(f.caseCode)) && (!f.client || String(c0.clientCode) === String(f.client) || c0.clientName === f.client) &&
-        (!f.area || caseAreas(c0).includes(f.area));
-    });
     const officeRevenue = sum(unalloc, 'amount');
     const revenueTotal = lawyerFilterOn ? sum(fa, 'amount') + officeRevenue : sum(caseRows, 'revenue');
     const cost = sum(lawyerRows, 'cost'), potential = sum(lawyerRows, 'potential'), total = sum(lawyerRows, 'totalHours');
@@ -347,7 +364,7 @@
       receivedUtilization: ratio(sum(lawyerRows, 'receivedHours'), total), admShare: ratio(sum(lawyerRows, 'admHours'), total),
       revenuePerHour: ratio(revenueTotal, sum(lawyerRows, 'clientHours')), costPerHour: ratio(cost, total),
       cases: caseRows.filter(c => c.hours > 0).length, paidCases: caseRows.filter(c => c.revenue > 0).length,
-      negativeCases: caseRows.filter(c => c.revenue > 0 && c.margin < 0).length, businessDays: businessDays(from, to)
+      negativeCases: caseRows.filter(c => c.revenue > 0 && c.margin < 0).length, businessDays: segs.reduce((s, g) => s + businessDays(g.from, g.to), 0)
     };
     return { period: { from, to, months: [...months] }, kpis, lawyers: lawyerRows, areas: areaRows, cases: caseRows, clients: clientRows, daily: dailyRows, unallocated: unalloc, allocations: fa };
   }

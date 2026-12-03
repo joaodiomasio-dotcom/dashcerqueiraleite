@@ -132,8 +132,9 @@ export function createApi({ store, env = process.env }) {
       // dados
       if (route === '/state' && m === 'GET') return json(await loadState());
       if (route === '/dashboard' && m === 'GET') {
-        const q = Object.fromEntries(url.searchParams);
-        return json(Engine.compute(await loadState(), { from: q.from || null, to: q.to || null, lawyer: q.lawyer || '', client: q.client || '', caseCode: q.caseCode || '', area: q.area || '' }));
+        // advogado, cliente, caso, área e months aceitam vários valores (?lawyer=A&lawyer=B)
+        const sp = url.searchParams, all = k => sp.getAll(k).filter(Boolean);
+        return json(Engine.compute(await loadState(), { from: sp.get('from') || null, to: sp.get('to') || null, lawyer: all('lawyer'), client: all('client'), caseCode: all('caseCode'), area: all('area'), months: all('months') }));
       }
       if (route === '/imports' && m === 'GET') return json(Engine.importBatches(await loadState()));
 
