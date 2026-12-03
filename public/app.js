@@ -83,7 +83,10 @@
     persist() { if (this.mode === 'local') ls.set(LS_KEY, JSON.stringify(this.state)); },
     async req(method, path, body) {
       const h = Object.assign(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}, Auth.headers());
-      const r = await fetch(API + path, { method, headers: h, cache: 'no-store', body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
+      const send = () => fetch(API + path, { method, headers: h, cache: 'no-store', body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
+      let r = await send();
+      // falha momentânea do servidor (ex.: armazenamento indisponível): leituras tentam de novo até 2 vezes antes de mostrar erro
+      for (let i = 0; i < 2 && method === 'GET' && r.status >= 500; i++) { await new Promise(ok => setTimeout(ok, 400 * (i + 1))); r = await send(); }
       const j = await r.json().catch(() => ({}));
       if (r.status === 401) { Auth.logout(); showLogin('Sua sessão expirou. Entre novamente.'); throw new Error('Sessão expirada'); }
       if (r.status === 403) throw new Error(j.error || 'Seu perfil não tem permissão para esta ação.');
